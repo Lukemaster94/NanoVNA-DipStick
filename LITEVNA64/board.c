@@ -62,7 +62,7 @@ int lv_measure_s11(uint32_t hz, float *re, float *im)
     if (measure_point(0, hz) < 0) return -1;
     float a = pts[0].s11.re, b = pts[0].s11.im;
     if (a != a || b != b || a > 1e6f || a < -1e6f || b > 1e6f || b < -1e6f) return -1;   /* no reference signal */
-    *re = a; *im = b;
+    *re = a; *im = -b;                               /* AetherVNA's sampling gives the conjugate (phase mirrored): turn it back, as zentrog found in #150 */
     return pts[0].flags;
 }
 
