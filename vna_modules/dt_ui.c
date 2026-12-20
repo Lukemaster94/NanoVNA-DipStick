@@ -656,6 +656,9 @@ static void dt_build_model(void) {
     M.items[3].label = "1 to 1.3 GHz";
 #else
     M.items[3].label = "1 to 3 GHz";
+#ifdef DT_FREQ64
+    M.items[4].label = "3 to 6.3 GHz";
+#endif
 #endif
 #endif
     M.n_items = DT_CAL_PRESETS;
