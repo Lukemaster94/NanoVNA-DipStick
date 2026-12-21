@@ -564,6 +564,7 @@ static void lcd_bulk(int x, int y, int w, int h) { lv_blit_swapped(x, y, w, h, s
 //------------------------------------------------------------------------------
 #define KEY_DEBOUNCE_MS 20
 #define KEY_HOLD_MS     600
+static uint8_t shot_want;                   // the jog was turned while pushed: a screenshot to the card, taken in dipstick_poll
 static uint8_t key_wait_up;                 // a hold was acted on: nothing more until the jog is let go
 static uint8_t key_hold_left;               // that hold was to the left, or a long push
 static int get_buttons(void) { return 0; }  // nothing counts as "still held": a hold is the push here, not a repeat
@@ -575,8 +576,9 @@ static uint16_t btn_check(void) {
   lv_sleep_ms(KEY_DEBOUNCE_MS);
   k = lv_keys();
   if (!k) return 0;
-  if (k & LV_KEY_PUSH) {                    // the push: short = select, long = back
+  if (k & LV_KEY_PUSH) {                    // the push: short = select, long = back, turned while pushed = screenshot
     for (uint32_t t0 = lv_ms(); lv_keys() & LV_KEY_PUSH;) {
+      if (lv_keys() & (LV_KEY_LEFT | LV_KEY_RIGHT)) { shot_want = 1; key_wait_up = 1; return 0; }
       if (lv_ms() - t0 >= KEY_HOLD_MS) { key_hold_left = 1; key_wait_up = 1; return EVT_BUTTON_SINGLE_CLICK; }
       lv_sleep_ms(5);
     }
@@ -839,6 +841,8 @@ static void start(void) {
   state = 1;
 }
 
+static void shot_due(void);
+
 void dipstick_poll(void) {
   static uint32_t first;
   if (state == 2) return;
@@ -852,6 +856,7 @@ void dipstick_poll(void) {
     return;
   }
   if (lv_usb_busy()) return;
+  if (shot_want) { shot_want = 0; shot_due(); }
   bool completed = sweep(true);
   if (completed) dt_sweep_fresh = true;  // before dt_ui_input(), which may change what is swept
   input_poll();
@@ -860,6 +865,24 @@ void dipstick_poll(void) {
   if (completed) redraw_request |= REDRAW_PLOT;
   redraw_request |= REDRAW_BATTERY;
   if (dt_ui_draw(redraw_request)) redraw_request = 0;
+}
+
+// The screen as a BMP on the card (shot.c). The panel is left alone while it is drawn again.
+int dipstick_screenshot_sd(char *name) {
+  if (state != 1) return -2;
+  return shot_save(dt_render, name);
+}
+
+// Push and turn the jog, on any screen: the screen goes to the card, then a message over the picture
+static void shot_due(void) {
+  char name[16], msg[24] = "Saved ";
+  int r = dipstick_screenshot_sd(name);
+  if (r == 1) strcat(msg, name); else strcpy(msg, r == -1 ? "No card" : "Screenshot failed");
+  int w = lv_text_width(msg, 2) + 16, x = (LV_W - w) / 2;      // the message is not in the file: it comes after
+  lv_fill(x, 8, w, 28, C_BG);
+  lv_text(x + 8, 14, msg, r == 1 ? C_GOOD : C_BAD, C_BG, 2);
+  lv_sleep_ms(1500);
+  redraw_request = REDRAW_ALL;
 }
 
 // The console's `capture`: draw the screen again with a copy sent over USB
