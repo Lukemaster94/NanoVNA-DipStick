@@ -564,7 +564,8 @@ static void lcd_bulk(int x, int y, int w, int h) { lv_blit_swapped(x, y, w, h, s
 //------------------------------------------------------------------------------
 #define KEY_DEBOUNCE_MS 20
 #define KEY_HOLD_MS     600
-static uint8_t shot_want;                   // the jog was turned while pushed: a screenshot to the card, taken in dipstick_poll
+#define KEY_SHOT_MS     2000                // the push held this long: a screenshot to the card
+static uint8_t shot_want;                   // the push was held for KEY_SHOT_MS: a screenshot to the card, taken in dipstick_poll
 static uint8_t key_wait_up;                 // a hold was acted on: nothing more until the jog is let go
 static uint8_t key_hold_left;               // that hold was to the left, or a long push
 static int get_buttons(void) { return 0; }  // nothing counts as "still held": a hold is the push here, not a repeat
@@ -576,13 +577,14 @@ static uint16_t btn_check(void) {
   lv_sleep_ms(KEY_DEBOUNCE_MS);
   k = lv_keys();
   if (!k) return 0;
-  if (k & LV_KEY_PUSH) {                    // the push: short = select, long = back, turned while pushed = screenshot
-    for (uint32_t t0 = lv_ms(); lv_keys() & LV_KEY_PUSH;) {
-      if (lv_keys() & (LV_KEY_LEFT | LV_KEY_RIGHT)) { shot_want = 1; key_wait_up = 1; return 0; }
-      if (lv_ms() - t0 >= KEY_HOLD_MS) { key_hold_left = 1; key_wait_up = 1; return EVT_BUTTON_SINGLE_CLICK; }
+  if (k & LV_KEY_PUSH) {                    // the push: short = select, 0.6 s = back (on letting go), 2 s = screenshot
+    uint32_t t0 = lv_ms(), held = 0;
+    while (lv_keys() & LV_KEY_PUSH) {
+      held = lv_ms() - t0;
+      if (held >= KEY_SHOT_MS) { shot_want = 1; key_wait_up = 1; return 0; }
       lv_sleep_ms(5);
     }
-    key_hold_left = 0;
+    key_hold_left = held >= KEY_HOLD_MS;    // back is acted on at the release now, so a longer hold can still be the screenshot
     return EVT_BUTTON_SINGLE_CLICK;
   }
   for (uint32_t t0 = lv_ms(); lv_keys();) {
