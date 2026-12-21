@@ -878,10 +878,16 @@ int dipstick_screenshot_sd(char *name) {
 // Push and turn the jog, on any screen: the screen goes to the card, then a message over the picture
 static void shot_due(void) {
   char name[16], msg[24] = "Saved ";
+  {                                                            // at once, so the wait is not silent; the file is drawn from scratch, so this is not in it
+    const char *w = "Saving...";
+    int ww = lv_text_width(w, 2) + 16;
+    lv_fill((LV_W - ww) / 2, 8, ww, 28, C_BG);
+    lv_text((LV_W - ww) / 2 + 8, 14, w, C_TEXT, C_BG, 2);
+  }
   int r = dipstick_screenshot_sd(name);
   if (r == 1) strcat(msg, name); else strcpy(msg, r == -1 ? "No card" : "Screenshot failed");
   int w = lv_text_width(msg, 2) + 16, x = (LV_W - w) / 2;      // the message is not in the file: it comes after
-  lv_fill(x, 8, w, 28, C_BG);
+  lv_fill(0, 8, LV_W, 28, C_BG);                               // wide enough to cover "Saving..."
   lv_text(x + 8, 14, msg, r == 1 ? C_GOOD : C_BAD, C_BG, 2);
   lv_sleep_ms(1500);
   redraw_request = REDRAW_ALL;
