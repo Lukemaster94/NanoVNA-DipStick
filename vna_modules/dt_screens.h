@@ -69,7 +69,11 @@ enum { DT_CHART_SWR = 0, DT_CHART_SMITH, DT_CHART_RX, DT_CHART_COUNT,
 #define DTM_OPEN       0x40
 #define DTM_VALID      0x80
 
+#ifdef DT_PORT_EXT
+#define DT_LIST_MAX   13     // LiteVNA 64: Settings has the port extension row too
+#else
 #define DT_LIST_MAX   12
+#endif
 extern uint8_t dt_help_clipped;      // set by the last help page drawn if any of its text did not make it
 #define DT_COAX_LIST_MAX 12          // Cable Check selector: one row per coax type
 // Glyphs outside ASCII in the DipStick fonts
@@ -208,6 +212,10 @@ typedef struct {
   dt_hz_t fl_lo, fl_hi, fl_f;  // the 3 dB edges; a notch's deepest point
   float fl_blk[3];             // dB at half, twice and three times the band's center; above 0: not in the sweep
   const char *fl_blk_name[3];  // "80m  3.575 MHz"
+#endif
+#ifdef DT_PORT_EXT
+  const char *kp_hint;         // the number pad: what to type, in place of the frequency hint
+  const char *ext_txt;         // "EXT 5.0 ns" in the status bar while a port extension is on, else NULL
 #endif
   // about
   const char *version;

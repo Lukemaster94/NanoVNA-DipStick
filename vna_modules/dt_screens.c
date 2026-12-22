@@ -120,6 +120,9 @@ static void status_bar(const dt_model_t *m) {
     dt_text(hx + 8, 4, &dt_font_small, T->muted, DT_CENTER, "?");
     w += 17;
   }
+#ifdef DT_PORT_EXT
+  int title_end = x + w;
+#endif
 #if !DT_SMALL
   dt_vline(x + w, 0, h, 1, T->border);
 #endif
@@ -135,6 +138,14 @@ static void status_bar(const dt_model_t *m) {
     dt_text(r + 6, 5, &dt_font_small, T->text, DT_LEFT, dt_strdup(buf));
     dt_vline(r, 0, h, 1, T->border);
   }
+#ifdef DT_PORT_EXT
+  if (m->ext_txt) {                                   // a port extension is taken out: not the reading at the port
+    w = dt_text_width(&dt_font_small, m->ext_txt) + 12;
+    r -= w;
+    dt_text(r + 6, 5, &dt_font_small, T->warn, DT_LEFT, m->ext_txt);
+    dt_vline(r, 0, h, 1, T->border);
+  }
+#endif
   if (m->z75) {
     w = dt_text_width(&dt_font_small, "75 " OHM) + 12;
     r -= w;
@@ -148,7 +159,11 @@ static void status_bar(const dt_model_t *m) {
     dt_text(r + 6, 5, &dt_font_small, m->cal == 1 ? T->text : T->warn, DT_LEFT, s);
     dt_vline(r, 0, h, 1, T->border);
   }
-  if (m->band) {
+  if (m->band
+#ifdef DT_PORT_EXT
+      && !(m->ext_txt && r - dt_text_width(&dt_font_small, m->band) - 12 < title_end + 4)   // no room beside the EXT cell: the band shows in the chart
+#endif
+     ) {
     w = dt_text_width(&dt_font_small, m->band) + 12;
     r -= w;
     dt_text(r + 6, 5, &dt_font_small, T->text, DT_LEFT, m->band);
@@ -1964,6 +1979,9 @@ static void build_keypad(const dt_model_t *m) {
   const char *t = m->kp_text && *m->kp_text ? m->kp_text : NULL;
   dt_text(DT_W - 18, y + 10, &dt_font_title, t ? T->strong : T->muted, DT_RIGHT, t ? t : "0");
   if (m->kp_err) dt_text(18, y + h - 24, &dt_font_body, T->warn, DT_LEFT, m->kp_err);
+#ifdef DT_PORT_EXT
+  else if (m->kp_hint) dt_text(18, y + h - 24, &dt_font_small, T->muted, DT_LEFT, m->kp_hint);
+#endif
 #ifdef DT_FREQ64
   else dt_text(18, y + h - 24, &dt_font_small, T->muted, DT_LEFT, "Type it, then press kHz, MHz or GHz");
 #else

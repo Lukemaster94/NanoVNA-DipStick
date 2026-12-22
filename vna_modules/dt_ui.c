@@ -141,8 +141,13 @@ enum { S_THEME, S_BRIGHT, S_SCREEN, S_JOG, S_TOUCH, S_REF, S_ITU, S_ABOUT, S_COU
 // stays inside M.items[].
 enum { S_THEME, S_JOG, S_TOUCH, S_REF, S_ITU, S_ABOUT, S_COUNT, S_BRIGHT = S_COUNT, S_SCREEN, S_GEN, S_BACKUP, S_RESTORE, S_DFU };
 #elif defined(DT_LITEVNA)
-// LiteVNA 64: V2_2's entries, plus a dimmable backlight (lv_backlight in LITEVNA64/board.c).
+// LiteVNA 64: V2_2's entries, plus a dimmable backlight (lv_backlight in LITEVNA64/board.c),
+// and the port extension (DT_PORT_EXT).
+#ifdef DT_PORT_EXT
+enum { S_THEME, S_BRIGHT, S_SCREEN, S_JOG, S_TOUCH, S_REF, S_ITU, S_EXT, S_DFU, S_ABOUT, S_COUNT, S_GEN = S_COUNT, S_BACKUP, S_RESTORE };
+#else
 enum { S_THEME, S_BRIGHT, S_SCREEN, S_JOG, S_TOUCH, S_REF, S_ITU, S_DFU, S_ABOUT, S_COUNT, S_GEN = S_COUNT, S_BACKUP, S_RESTORE };
+#endif
 #elif defined(DT_V2)
 // V2_2: no dimmable backlight, no SD card, no H4 generator chip: those entries
 // sit past S_COUNT, so they are never listed (their code stays as is). They
@@ -280,6 +285,9 @@ static struct {
   float tune_swr, tune_r, tune_x, tune_best;
   // frequency keypad (Tune Mode, and Antenna Check's TARGET)
   char kp[DT_KP_LEN + 1];
+#ifdef DT_PORT_EXT
+  uint8_t kp_ext;                      // the keypad types the port extension (Settings), not a frequency
+#endif
   uint8_t kp_target;                   // the keypad was opened from Antenna Check, to type the TARGET (issue #68);
                                        // 2 and 3: from Custom range, for its start and its end
   const char *kp_err;
@@ -438,6 +446,9 @@ static void dt_go(uint8_t view, uint8_t sel) {
 }
 
 static void dt_save_config(void) { config_save(); }
+#ifdef DT_PORT_EXT
+static const char *dt_ext_text(char *b, uint32_t ps);
+#endif
 
 static void dt_set_keys(const char *a, const char *b, const char *c, const char *d) {
   M.keys[0] = a; M.keys[1] = b; M.keys[2] = c; M.keys[3] = d; M.keys[4] = NULL;
@@ -773,6 +784,13 @@ static void dt_build_model(void) {
   M.sel = U.sel;
   M.z75 = (DT_CFG_FLAGS & DT_FLAG_Z75) != 0;
   M.help = dt_help_text(U.view) != NULL;
+#ifdef DT_PORT_EXT
+  { static char et[16];                            // on every screen that shows S11, so no one reads shifted values unawares
+    uint32_t ps = dt_ext_get();
+    bool s11 = U.view != V_CAL_SETUP && U.view != V_CAL_STEP && U.view != V_CAL_DONE && U.view != V_CABLE && U.view != V_CABLE_TBL &&
+               U.view != V_COAXT && U.view != V_FILTER && U.view != V_CHOKE && !(U.view == V_CHART && U.chart == DT_CHART_LOSS);
+    if (ps && s11) { char *p = dt_cat(et, "EXT "); p = dt_fmt_fixed(p, ps / 1000.0f, 1); dt_cat(p, " ns"); M.ext_txt = et; } }
+#endif
   switch (U.view) {
   case V_HELP:
     M.screen = DT_SCR_HELP; M.title = "HELP";
@@ -1080,12 +1098,20 @@ static void dt_build_model(void) {
     M.items[S_ITU].label = "ITU region";            M.items[S_ITU].value = dt_itu_name(dt_itu);
     { static const char *const gen[3] = {"Si5351", "MS5351", "SWC5351"};
       M.items[S_GEN].label = "Generator chip";      M.items[S_GEN].value = gen[config._band_mode < 3 ? config._band_mode : 0]; }
+#ifdef DT_PORT_EXT
+    { static char ext[28];
+      M.items[S_EXT].label = "Port extension";      M.items[S_EXT].value = dt_ext_text(ext, dt_ext_get());
+      M.items[S_EXT].value_warn = dt_ext_get() != 0; }
+#endif
     M.items[S_DFU].label = "Firmware update";       M.items[S_DFU].value = U.dfu_armed ? "press again" : "DFU mode";
     M.items[S_DFU].value_warn = U.dfu_armed;
     M.items[S_ABOUT].label = "About";
     M.n_items = S_COUNT;
     M.note = U.sel == S_BACKUP || U.sel == S_RESTORE
            ? "Calibrations go to the card's DIPSTICK folder, one file per slot. Restore puts them back."
+#ifdef DT_PORT_EXT
+           : U.sel == S_EXT ? "For a cable between the calibration plane and the antenna: SWR, Smith chart and R + jX are then shown at the cable's far end. Takes out its delay, not its loss."
+#endif
            : U.sel == S_GEN ? "Must match the H4's oscillator chip (most new ones are MS5351). Wrong = bad readings above 300 MHz."
            : U.sel == S_DFU ? "Press twice: the screen goes dark, ready for a new firmware over USB. Switch off and on to cancel."
            : U.sel == S_REF ? "75 " OHM " for TV coax and 75 " OHM " antennas. Calibrate with the usual 50 " OHM " LOAD."
@@ -1397,6 +1423,15 @@ static void dt_build_model(void) {
     M.screen = DT_SCR_KEYPAD; M.title = U.kp_target ? "ENTER TARGET" : "ENTER FREQUENCY";
     M.kp_text = U.kp;
     M.kp_err = U.kp_err;
+#ifdef DT_PORT_EXT
+    if (U.kp_ext) {                                // Settings > Port extension: a delay or the cable's length
+      M.title = "PORT EXTENSION";
+      M.kp_hint = "Type a delay (NS) or the cable's length";
+      dt_set_keys("BACK", "OFF", "CABLE", "NS");
+      M.keys[4] = (DT_CFG_FLAGS & DT_FLAG_METRES) ? "M" : "FT";
+      break;
+    }
+#endif
     if (U.kp_target) dt_set_keys("BACK", "RESET", "kHz", "MHz");      // RESET: the target back to the MODE's frequency
     else             dt_set_keys("BACK", "kHz", "MHz", NULL);
 #ifdef DT_FREQ64
@@ -1993,7 +2028,13 @@ static void dt_cable_losses(void) {
   }
 }
 
+#ifdef DT_PORT_EXT
+static void dt_cable_measure_run(void);
+static void dt_cable_measure(void) { dt_ext_hold = true; dt_cable_measure_run(); dt_ext_hold = false; }   // the cable itself, not minus an extension
+static void dt_cable_measure_run(void) {
+#else
 static void dt_cable_measure(void) {
+#endif
   int sa = dt_cal_slot_for(3000000, 28000000), sb = dt_cal_slot_for(50000000, 200000000);
   int sc = dt_cal_slot_for(860000000, 930000000);
   if (sc == sa || sc == sb) sc = -1;              // already swept
@@ -2562,7 +2603,14 @@ static void dt_cx_restore(void) {
 static void dt_cx_open(void) {
   U.cx_busy = 1; U.cx_err = 0;
   dt_render();
-  if (dt_coaxtest_open(&U.cx) < 0 || !(U.cx.flags & DT_CABLE_VALID)) U.cx_err = DT_CX_NOCAL;
+#ifdef DT_PORT_EXT
+  dt_ext_hold = true;
+#endif
+  int cx_rc = dt_coaxtest_open(&U.cx);
+#ifdef DT_PORT_EXT
+  dt_ext_hold = false;
+#endif
+  if (cx_rc < 0 || !(U.cx.flags & DT_CABLE_VALID)) U.cx_err = DT_CX_NOCAL;
   else if (U.cx.flags & DT_CABLE_LOADED) U.cx_err = DT_CX_LOADED;
   else if (U.cx.flags & DT_CABLE_ALIAS) U.cx_err = DT_CX_LONG;
   else if (U.cx.flags & DT_CABLE_SHORT) U.cx_err = DT_CX_SHORTED;
@@ -2573,7 +2621,13 @@ static void dt_cx_short(void) {
   U.cx_busy = 1; U.cx_err = 0;
   dt_render();
   dt_cable_t c;
+#ifdef DT_PORT_EXT
+  dt_ext_hold = true;
+#endif
   float z = dt_coaxtest_z0(&c);
+#ifdef DT_PORT_EXT
+  dt_ext_hold = false;
+#endif
 #ifdef DT_DEEPVNA
   if (!(z > 0) || !isfinite(z)) U.cx_err = DT_CX_NOSHORT;
 #else
@@ -2638,6 +2692,9 @@ static void dt_back(void) {
     case V_SAVED:     dt_go(V_MENU, M_SAVED); break;
     case V_TUNE:      dt_go(V_MENU, M_TUNE); break;
     case V_KEYPAD:
+#ifdef DT_PORT_EXT
+      if (U.kp_ext) { dt_go(V_SETTINGS, S_EXT); break; }
+#endif
 #ifdef DT_CUSTOM_RANGE
       if (U.kp_target >= 2) { dt_go(V_CUSTOM, U.kp_target - 2); break; }
 #endif
@@ -2868,11 +2925,17 @@ static void dt_tune_leave(void) {
 // Frequency keypad: digits and one decimal point, then kHz or MHz
 static void dt_kp_open(void) {
   U.kp[0] = 0; U.kp_err = NULL; U.kp_target = 0;
+#ifdef DT_PORT_EXT
+  U.kp_ext = 0;
+#endif
   dt_go(V_KEYPAD, 0);
 }
 // The same keypad from Antenna Check: the typed frequency becomes the TARGET (issue #68)
 static void dt_kp_open_target(void) {
   U.kp[0] = 0; U.kp_err = NULL; U.kp_target = 1;
+#ifdef DT_PORT_EXT
+  U.kp_ext = 0;
+#endif
   dt_go(V_KEYPAD, 0);
 }
 
@@ -2941,6 +3004,55 @@ static void dt_goto_freq(freq_t f) {
 }
 #endif
 
+#ifdef DT_PORT_EXT
+//------------------------------------------------------------------------------
+// Port extension (Settings): the delay of a cable or adapter between the calibration plane and
+// the antenna, taken out of S11. Typed as a delay (ns) or as the cable's length, which the coax
+// chosen in Cable Check (its velocity factor) turns into a delay.
+//------------------------------------------------------------------------------
+#define DT_EXT_MAX_PS 100000u                       // 100 ns: 20 m of 0.66 coax
+static float dt_ext_vf(void) { return dt_vf_on() ? dt_vf_hh() / 100.0f : dt_coax[DT_COAX_IDX].vf; }
+static void dt_ext_changed(void) {
+  dt_save_config();
+  dt_sweep_fresh = false; U.have = false;           // what was measured is not what is shown now
+}
+static void dt_kp_open_ext(void) {
+  U.kp[0] = 0; U.kp_err = NULL; U.kp_target = 0; U.kp_ext = 1;
+  dt_go(V_KEYPAD, 0);
+}
+// Cable Check's reading of the cable (open at the far end) as the extension: one way is half the round trip
+static bool dt_ext_cable_ok(void) {
+  return (U.cab.flags & DT_CABLE_VALID) && !(U.cab.flags & DT_CABLE_LOADED) && !(U.cab.flags & DT_CABLE_ALIAS) && U.cab.delay > 0;
+}
+// unit: 0 ns, 1 the cable's length (feet or metres, as Cable Check shows them), 2 off, 3 Cable Check's reading
+static void dt_ext_enter(int unit) {
+  float ps;
+  if (unit == 2) ps = 0;
+  else if (unit == 3) {
+    if (!dt_ext_cable_ok()) { U.kp_err = "Run Cable Check on this cable first"; U.dirty = true; return; }
+    ps = U.cab.delay * 0.5e12f;
+  } else {
+    if (!U.kp[0]) { dt_go(V_SETTINGS, S_EXT); return; }       // nothing typed: back unchanged
+    float v = (float)dt_kp_value(1000) * 0.001f;               // what was typed (dt_kp_value gives it x 1000)
+    if (unit == 0) ps = v * 1000.0f;
+    else ps = v * ((DT_CFG_FLAGS & DT_FLAG_METRES) ? 1.0f : 0.3048f) * (1e12f / 299792458.0f) / dt_ext_vf();
+  }
+  if (!(ps <= (float)DT_EXT_MAX_PS)) { U.kp_err = "Too long: 100 ns (20 m) at most"; U.dirty = true; return; }
+  dt_ext_set((uint32_t)(ps + 0.5f));
+  dt_ext_changed();
+  dt_go(V_SETTINGS, S_EXT);
+}
+// "5.0 ns, 1.0 m": the delay, and the length of the coax chosen in Cable Check that has it
+static const char *dt_ext_text(char *b, uint32_t ps) {
+  if (!ps) return "off";
+  char *p = dt_fmt_fixed(b, ps / 1000.0f, 1); p = dt_cat(p, " ns, ");
+  bool ft = !(DT_CFG_FLAGS & DT_FLAG_METRES);
+  float len = ps * 1e-12f * 299792458.0f * dt_ext_vf() * (ft ? 3.28084f : 1.0f);
+  p = dt_fmt_fixed(p, len, len < 10 ? 2 : 1); dt_cat(p, ft ? " ft" : " m");
+  return b;
+}
+#endif
+
 static void dt_kp_enter(uint32_t unit) {
   freq_t f = dt_kp_value(unit);
 #ifdef DT_CUSTOM_RANGE
@@ -3003,6 +3115,9 @@ static void dt_custom_open(void) {
 }
 static void dt_kp_open_custom(uint8_t row) {       // 0 the start, 1 the end
   U.kp[0] = 0; U.kp_err = NULL; U.kp_target = (uint8_t)(2 + row);
+#ifdef DT_PORT_EXT
+  U.kp_ext = 0;
+#endif
   dt_go(V_KEYPAD, 0);
 }
 static void dt_custom_use(void) {
@@ -3119,6 +3234,9 @@ static void dt_select(void) {
       case S_JOG:    DT_CFG_FLAGS ^= DT_FLAG_JOG_REV; break;
       case S_TOUCH:  dt_touch_calibrate(); break;
       case S_REF:    DT_CFG_FLAGS ^= DT_FLAG_Z75; break;
+#ifdef DT_PORT_EXT
+      case S_EXT:    dt_kp_open_ext(); return;
+#endif
       case S_ITU: {
         int r = dt_itu >= DT_ITU_R3 ? DT_ITU_R1 : dt_itu + 1;
         dt_itu_store(r);
@@ -3159,7 +3277,11 @@ static void dt_select(void) {
     else if (U.cab_pick) dt_coax_choose(U.cab_pick_sel);
     else dt_cable_measure();
     break;
-  case V_KEYPAD: dt_kp_enter(1000000); break;      // jog push: MHz
+  case V_KEYPAD:
+#ifdef DT_PORT_EXT
+    if (U.kp_ext) { dt_ext_enter(1); break; }      // jog push: the length
+#endif
+    dt_kp_enter(1000000); break;                   // jog push: MHz
   case V_COAXT:                                    // jog push: the main key
     if (U.cx_busy) break;
     if (U.cx_step == 0) { U.cx_step = 1; U.dirty = true; }
@@ -3394,6 +3516,14 @@ static void dt_key(int k) {
     break;
   case V_KEYPAD:
     if (k == 0) dt_back();
+#ifdef DT_PORT_EXT
+    else if (U.kp_ext) {                           // BACK, OFF, CABLE, NS, FT (or M)
+      if (k == 1) dt_ext_enter(2);
+      if (k == 2) dt_ext_enter(3);
+      if (k == 3) dt_ext_enter(0);
+      if (k == 4) dt_ext_enter(1);
+    }
+#endif
 #ifdef DT_CUSTOM_RANGE
     else if (U.kp_target >= 2) {                   // Custom range: BACK, kHz, MHz
       if (k == 1) dt_kp_enter(1000);

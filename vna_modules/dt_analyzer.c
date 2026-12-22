@@ -602,6 +602,30 @@ static float dt_loss_at(freq_t f) {
 
 float dt_cable_loss_at(freq_t f) { return dt_loss_at(f); }
 
+#ifdef DT_PORT_EXT
+// Port extension (issue #257): a cable or adapter sits between the calibration plane and the
+// antenna. Its delay (ext_ps, picoseconds, one way) turns S11 by two trips along it, so the reading
+// is the antenna's own: SWR stays as it is for a lossless cable, but the Smith chart, R + jX and
+// the phase move to the far end. The turn is worked out in whole turns first, in integers: at 6 GHz
+// a float phase has no digits left for a few picoseconds.
+// dt_ext_hold: set while Cable Check and Coax Test sweep. They measure the cable and must see it.
+static bool dt_ext_hold;
+static void dt_ext_rotate(float d[2], freq_t f, uint32_t ext_ps) {
+  uint64_t t = ((uint64_t)f * 2u * ext_ps) % 1000000000000ULL;     // turns x 1e12
+  // sin and cos from a short series on the nearest quarter turn (|r| <= 45 degrees, error under 1e-8):
+  // libm's sinf and cosf would add 6 KB to the LiteVNA 64 build for this
+  float u = (float)t * (4.0f / 1e12f);                              // quarter turns
+  int q = (int)(u + 0.5f);
+  float r = (u - (float)q) * 1.57079633f, r2 = r * r;
+  float sn = r * (1.0f + r2 * (-1.0f / 6 + r2 * (1.0f / 120 + r2 * (-1.0f / 5040 + r2 * (1.0f / 362880)))));
+  float cs = 1.0f + r2 * (-0.5f + r2 * (1.0f / 24 + r2 * (-1.0f / 720 + r2 * (1.0f / 40320))));
+  float s, c;
+  switch (q & 3) { case 0: s = sn; c = cs; break; case 1: s = cs; c = -sn; break; case 2: s = -sn; c = -cs; break; default: s = -cs; c = sn; break; }
+  float re = d[0] * c - d[1] * s;
+  d[1] = d[1] * c + d[0] * s; d[0] = re;
+}
+#endif
+
 void dt_cable_analyze(dt_cable_t *c, freq_t f_lo, freq_t f_hi) {
   int n = sweep_points;
   c->flags = 0;

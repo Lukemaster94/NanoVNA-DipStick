@@ -177,12 +177,26 @@ typedef struct {
   uint8_t touch_swap, _spare;
   float touch_ax, touch_bx, touch_ay, touch_by;
   uint32_t checksum;
+#ifdef DT_PORT_EXT
+  // After the checksum on purpose: the checksum still covers what it always did, so a saved
+  // config from an older build loads as it is (these two read 0xFFFFFFFF there: not valid, off).
+  uint32_t ext_ps, ext_n;                           // port extension: delay in ps, and its complement
+#endif
 } config_t;
 
 static properties_t current_props;
+#ifdef DT_PORT_EXT
+static uint32_t dt_ext_get(void);
+static bool dt_ext_hold;
+static void dt_ext_rotate(float d[2], freq_t f, uint32_t ext_ps);
+#endif
 // The touch map to start with is the one AetherVNA measured on its bench unit (its ui.c);
 // Settings > Touch calibration replaces it.
-static config_t config = {LV_MAGIC, {0}, 100, 0, 1, 0, -0.131839f, 519.89f, 0.094118f, -35.39f, 0};
+static config_t config = {LV_MAGIC, {0}, 100, 0, 1, 0, -0.131839f, 519.89f, 0.094118f, -35.39f, 0
+#ifdef DT_PORT_EXT
+                              , 0, 0
+#endif
+};
 #define frequency0       current_props._frequency0
 #define frequency1       current_props._frequency1
 #define sweep_points     current_props._sweep_points
@@ -192,6 +206,10 @@ static config_t config = {LV_MAGIC, {0}, 100, 0, 1, 0, -0.131839f, 519.89f, 0.09
 #define cal_status       current_props._cal_status
 #define cal_data         current_props._cal_data
 
+#ifdef DT_PORT_EXT
+static uint32_t dt_ext_get(void) { return config.ext_n == ~config.ext_ps && config.ext_ps <= 100000u ? config.ext_ps : 0; }
+static void dt_ext_set(uint32_t ps) { config.ext_ps = ps; config.ext_n = ~ps; }
+#endif
 static float measured[2][SWEEP_POINTS_MAX][2];
 // As main.c (DT-1.17): true from a completed sweep until what is swept changes, so the DT screens
 // (dt_ui_draw) never analyse the previous range's data as the new one's.
@@ -349,6 +367,9 @@ static bool sweep(bool break_on_operation) {
   bool apply = (cal_status & CALSTAT_APPLY) != 0;
   bool same_grid = cal_frequency0 == frequency0 && cal_frequency1 == frequency1 && cal_sweep_points == n;
   float last[2] = {0, 0};                              // the last good raw reading
+#ifdef DT_PORT_EXT
+  uint32_t ext_ps = apply && !dt_ext_hold ? dt_ext_get() : 0;   // only through a calibration: it needs a plane to move
+#endif
 #ifdef DT_S21
   bool s21 = sweep_s21_raw || sweep_wants_s21();
   bool et = apply && (cal_status & CALSTAT_ET) && !sweep_s21_raw;
@@ -392,6 +413,9 @@ static bool sweep(bool break_on_operation) {
                                              {cal_data[2][i][0], cal_data[2][i][1]}}, sizeof c);
       else cal_interpolate(f, c);
       apply_error_term(d, c);
+#ifdef DT_PORT_EXT
+      if (ext_ps) dt_ext_rotate(d, f, ext_ps);
+#endif
     }
     measured[0][i][0] = d[0]; measured[0][i][1] = d[1];
     if (break_on_operation) {
