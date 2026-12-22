@@ -347,7 +347,7 @@ int dt_stars(float swr) {                               // by the SWR as shown, 
 static void rating(int x_right, int y, int s, int n) {
   int pitch = s + s / 2 - 1;                           // 14 px squares step 20, 9 px ones step 12
   int x = x_right - 4 * pitch - s;
-#ifndef DT_V2
+#ifdef DT_H4_PARITY
   dt_color_t on = T == &dt_themes[2] ? DT_RGB(230, 165, 0) : T == &dt_themes[1] ? DT_RGB(255, 90, 74) : DT_RGB(255, 208, 0);
 #else                                                  // (the ports take Night's red with their next version)
   dt_color_t on = T == &dt_themes[2] ? DT_RGB(230, 165, 0) : DT_RGB(255, 208, 0);
@@ -471,7 +471,7 @@ static int graph_x(const dt_model_t *m, uint32_t f) {
 // say NO CAL where the verdict (GOOD, OK, HIGH) would be, and Tune's meter bar is gray too. Such a
 // reading can be low or high whatever the antenna is (TrashHauler, #147: 23cm read "1.42 GOOD"
 // with nothing calibrated). The H4 for now; the other models keep their screens.
-#ifndef DT_V2
+#ifdef DT_H4_PARITY
 #define DT_ROUGH(m) ((m)->uncal)
 #else
 #define DT_ROUGH(m) 0
@@ -1116,7 +1116,7 @@ static void build_about(const dt_model_t *m) {
   // gives that room back (found by ukbodypilot, #225). The ports can follow at their next release.
   dt_text(92, 73, &dt_font_small, T->accent_text, DT_LEFT, "Community built");    // for everyone who tests, reports and sends code
 #endif
-#ifndef DT_V2
+#ifdef DT_H4_PARITY
   if (m->build) dt_text(DT_W - 14, 73, &dt_font_small, T->muted, DT_RIGHT, m->build);
 #endif
   dt_text(92, 87, &dt_font_body, T->text, DT_LEFT, "by Dude Tested and Friends");

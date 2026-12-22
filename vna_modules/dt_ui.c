@@ -1094,6 +1094,9 @@ static void dt_build_model(void) {
     M.version = dt_fv2_about[0] ? dt_fv2_about : DT_VERSION " \x80 " DT_FV2_NAME DT_FV2_VERSION;
 #elif defined(DT_LITEVNA)
     M.version = DT_VERSION " \x80 LiteVNA 64 port " DT_LITEVNA_VERSION;
+#ifdef DT_BUILD_DAY
+    M.build = DT_BUILD_DAY " " DT_BUILD_HM;            // the time compile.sh ran, in UTC
+#endif
 #elif defined(DT_V2)
 #if DT_SMALL
     M.version = DT_VERSION " \x80 V2_2 2.8\" port";
@@ -3444,7 +3447,7 @@ static void dt_touch(int lx, int ly) {
     if (k >= 0) dt_key(k);
     return;
   }
-#ifndef DT_V2
+#ifdef DT_H4_PARITY
   // Calibration steps: a tap on the highlighted step measures, as MEASURE and the jog push do.
   // The row carries a "now" arrow and looks like a button; a tap on it used to do nothing, and
   // a calibration that was tapped through instead of measured was never made.
@@ -3465,7 +3468,7 @@ static void dt_touch(int lx, int ly) {
     if (dt_list_len() * row_h > DT_KEYS_Y - DT_STATUS_H) row_h = (DT_KEYS_Y - DT_STATUS_H) / dt_list_len();
     int i = (y - DT_STATUS_H) / row_h;
     if (i < dt_list_len()) {
-#ifndef DT_V2                                        // the H4 first; the ports get it with their next builds
+#ifdef DT_H4_PARITY                                  // the H4 first; the ports get it with their next builds
       if (i != U.sel) {                              // a tap on another row: "press again" does not follow it (#228)
         U.del_armed = 0; U.sd_armed = 0; U.sd_msg = NULL; U.dfu_armed = 0; U.cal_armed = 0;
 #ifdef DT_CAL_EVERYTHING

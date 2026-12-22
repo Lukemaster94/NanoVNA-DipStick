@@ -9,6 +9,11 @@
 // DipStick 2.0 features that are on the H4 only so far. The ports (DT_V2: the NanoVNA-F V2, V3,
 // NanoVNA-F and V2_2 builds) are built without them, so their files stay as they are until each
 // has been tried on its own hardware.
+// DT_H4_PARITY: small H4 behaviours the LiteVNA 64 port takes as well (tap on a calibration step,
+// NO CAL on an uncalibrated reading, "press again" cancelled by a tap elsewhere, build time, Night stars).
+#if !defined(DT_V2) || defined(DT_LITEVNA)
+#define DT_H4_PARITY
+#endif
 #ifndef DT_V2
 #define DT_CAL_EVERYTHING     // a fourth range in Calibrate: one rough calibration over 1.5 to 1000 MHz
 #define DT_ADVICE_GATE        // Antenna Check: no trim advice while the best SWR is still HI (10 or more): the
@@ -203,7 +208,7 @@ typedef struct {
 #endif
   // about
   const char *version;
-#ifndef DT_V2
+#ifdef DT_H4_PARITY
   const char *build;           // "2026-12-15 20:07" (UTC), or NULL: what tells one build from another
 #endif
 } dt_model_t;
