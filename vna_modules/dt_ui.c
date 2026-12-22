@@ -620,6 +620,19 @@ static int dt_saved_add(void) {
   return k;
 }
 
+#ifdef DT_LITEVNA
+// The saved curve's SWR at f, read off its points; 0 when f is outside what it swept or the point is off scale
+static float dt_saved_swr_at(const dt_saved_t *r, dt_hz_t f) {
+  if (r->curve_n < 2 || r->f1 <= r->f0 || f < r->f0 || f > r->f1) return 0;
+  float pos = (float)(f - r->f0) / (float)(r->f1 - r->f0) * (r->curve_n - 1);
+  int i = (int)pos;
+  if (i >= r->curve_n - 1) i = r->curve_n - 2;
+  float fr = pos - i;
+  if (r->curve[i] == 65535 || r->curve[i + 1] == 65535) return 0;
+  return (r->curve[i] * (1.0f - fr) + r->curve[i + 1] * fr) / 100.0f;
+}
+#endif
+
 // "1.20 · 14.050" for a record (MHz, like the multi-band scan)
 static void dt_saved_text(char *t, const dt_saved_t *r) {
   if (r->swr100 >= 999) { strcpy(t, "HIGH"); return; }
@@ -855,6 +868,9 @@ static void dt_build_model(void) {
       M.title = title;
       strcpy(lbl, "was "); dt_saved_text(lbl + 4, ref);
       M.ref_curve = ref->curve; M.ref_n = ref->curve_n; M.ref_f0 = ref->f0; M.ref_f1 = ref->f1; M.ref_label = lbl;
+#ifdef DT_LITEVNA
+      M.ref_best = ref->swr100 / 100.0f; M.ref_f_dip = ref->f_dip;
+#endif
     }
     M.f0 = frequency0; M.f1 = frequency1;
     M.target = dt_target_freq ? dt_target_freq : get_sweep_frequency(ST_CENTER);
@@ -864,6 +880,14 @@ static void dt_build_model(void) {
       M.flags = U.res.flags; M.swr = U.res.swr; M.r = U.res.r; M.x = U.res.x;
       M.f_dip = U.res.f_dip; M.bw = U.res.bw_hi - U.res.bw_lo;
       dt_at_freq(M.target, &M.t_swr, &M.t_r, &M.t_x);
+#ifdef DT_LITEVNA
+      if (ref) {                                   // which of the two is better where you will operate
+        M.ref_t_swr = dt_saved_swr_at(ref, M.target);
+        if (M.ref_t_swr > 0 && (U.res.flags & DTM_VALID) && !(U.res.flags & DTM_OPEN))
+          M.ref_cmp = M.t_swr < M.ref_t_swr - 0.05f ? 1 : M.t_swr > M.ref_t_swr + 0.05f ? -1 : 0;
+        else M.ref_t_swr = 0;
+      }
+#endif
       // Stars rate the SWR at the target: that's where you'll operate
       if ((U.res.flags & DTM_VALID) && !(U.res.flags & DTM_OPEN) && !M.uncal && M.cal != 2) M.stars = dt_stars(M.t_swr);   // no stars for rough readings (none or a starter)
       if (M.band_hi > M.band_lo) { M.swr_edge_lo = dt_swr_at_freq(M.band_lo); M.swr_edge_hi = dt_swr_at_freq(M.band_hi); }

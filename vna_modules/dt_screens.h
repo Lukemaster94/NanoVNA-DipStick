@@ -128,6 +128,12 @@ typedef struct {
   uint8_t ref_n;
   dt_hz_t ref_f0, ref_f1;
   const char *ref_label;       // e.g. "#3  1.20 @ 14.050"
+#ifdef DT_LITEVNA
+  float ref_t_swr;             // the saved curve's SWR at the target, 0 = the target is outside what it swept
+  float ref_best;              // the saved result's best SWR ...
+  dt_hz_t ref_f_dip;           // ... and where it was
+  int8_t ref_cmp;              // live against saved at the target: 1 better, 0 about the same, -1 worse
+#endif
   // tune mode (uses swr, r, x, uncal; flags DTM_VALID / DTM_OPEN)
   dt_hz_t tune_f, tune_step;
   float tune_best;             // lowest SWR seen at this frequency, 0 = none

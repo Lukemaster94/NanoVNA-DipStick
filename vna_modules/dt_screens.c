@@ -534,6 +534,15 @@ static void build_check(const dt_model_t *m) {
     else if (ts <= 2.0f)       { tag = "OK";   tc = T->text; }
     else                       { tag = "HIGH"; tc = T->warn; }
     dt_text(DT_W - 14, y + 26, &dt_font_big, tc, DT_RIGHT, tag);
+#ifdef DT_LITEVNA
+    if (m->ref_curve && m->ref_t_swr > 0 && !DT_ROUGH(m)) {          // COMPARE: the saved result's SWR here, and which is better
+      const char *vd = m->ref_cmp > 0 ? "BETTER" : m->ref_cmp < 0 ? "WORSE" : "ABOUT THE SAME";
+      dt_text(DT_W - 14, y + 56, &dt_font_small, m->ref_cmp > 0 ? T->good : m->ref_cmp < 0 ? T->warn : T->text, DT_RIGHT, vd);
+      cat(b2, "was ");
+      if (m->ref_t_swr < 9.995f) dt_fmt_fixed(b2 + 4, m->ref_t_swr, 2); else cat(b2 + 4, "HI");
+      dt_text(DT_W - 14 - dt_text_width(&dt_font_small, vd) - 8, y + 56, &dt_font_small, T->muted, DT_RIGHT, dt_strdup(b2));
+    } else
+#endif
     dt_text(DT_W - 14, y + 56, &dt_font_small, T->muted, DT_RIGHT, DT_ROUGH(m) ? "rough reading" : m->ref_label ? m->ref_label :
             ts <= 1.5f ? "under 1.5 : 1" : ts <= 2.0f ? "under 2 : 1" : "over 2 : 1");
     if (m->stars && !(m->flags & DTM_FLAT)) rating(DT_W - 14, y + 75, 14, m->stars);
@@ -565,6 +574,13 @@ static void build_check(const dt_model_t *m) {
   } else strcpy(b1, "none");
   row(y, rh, "2:1 WIDTH", ok ? dt_strdup(b1) : "-", T->text); y += rh;
 #if !DT_SMALL        // 2.8": dropped, the sweep graph carries the edges
+#ifdef DT_LITEVNA
+  if (ok && m->ref_curve) {                        // COMPARE: the saved result's best, in the place of the band edges
+    char *p = m->ref_best < 9.995f ? dt_fmt_fixed(b1, m->ref_best, 2) : cat(b1, "HI");
+    p = cat(p, " at "); dt_fmt_freq(p, m->ref_f_dip);
+    row(y, rh, "SAVED BEST", dt_strdup(b1), T->muted);
+  } else
+#endif
   if (ok && m->band_hi > m->band_lo) {
     // "HI" from 10:1 up, as on the SWR rows: an open or shorted port gives a huge or infinite SWR
     char *p = m->swr_edge_lo < 9.995f ? dt_fmt_fixed(b1, m->swr_edge_lo, 2) : cat(b1, "HI");
@@ -666,7 +682,15 @@ static void build_check(const dt_model_t *m) {
       pts[2 * i] = graph_x(m, m->ref_f0 + (dt_hz_t)((uint64_t)(m->ref_f1 - m->ref_f0) * i / (m->ref_n - 1)));
       pts[2 * i + 1] = graph_y(m->ref_curve[i] / 100.0f);
     }
+#ifdef DT_LITEVNA
+    // Dashed, so it is told from the live curve in every theme (Night is red on black either way)
+    for (int i = 0; i + 1 < m->ref_n; i += 3) {
+      int k = m->ref_n - i < 3 ? m->ref_n - i : 3;
+      if (k >= 2) dt_polyline(pts + 2 * i, k, 1, T->text);
+    }
+#else
     dt_polyline(pts, m->ref_n, 1, T->text);
+#endif
   }
   if (m->curve_n >= 2) {
     int16_t *pts = dt_pts;
