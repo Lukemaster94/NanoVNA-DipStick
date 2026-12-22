@@ -213,6 +213,9 @@ static const dt_calrange_t dt_cal_ranges[] = {
 #define DT_CAL_EXACT(range) ((range) == DT_CAL_PRESETS)
 #endif
 
+#ifdef DT_LITEVNA
+#define DT_SCAN_GROUPS   // SCAN opens a list of the groups first (the LiteVNA 64 build only)
+#endif
 static const struct { const char *name, *span; uint8_t first, count; } dt_groups[] = {
   {"HF",             "160m\x83" "10m",   DT_BAND_HF_FIRST,   DT_BAND_VU_FIRST - DT_BAND_HF_FIRST},
   {"VHF / UHF",      "6m\x83" "23cm",    DT_BAND_VU_FIRST,   DT_BAND_LORA_FIRST - DT_BAND_VU_FIRST},
@@ -241,6 +244,9 @@ static struct {
   dt_result_t res;
   // multi-band scan
   uint8_t multi_group, multi_busy, multi_n;
+#ifdef DT_SCAN_GROUPS
+  uint8_t scan_pick;                   // V_GROUPS lists the groups for the multi-band scan: 1 from the menu, 2 from the scan
+#endif
   uint8_t multi_state[DT_MULTI_MAX];   // 0 not scanned, 1 measured, 2 no calibration, 3 scanning
   float   multi_swr[DT_MULTI_MAX];
   freq_t  multi_f[DT_MULTI_MAX];
@@ -425,6 +431,9 @@ static void dt_go(uint8_t view, uint8_t sel) {
   }
 #endif
   U.cab_pick = 0;
+#ifdef DT_SCAN_GROUPS
+  if (view != V_GROUPS) U.scan_pick = 0;
+#endif
   U.vf_edit = 0;
   U.about_taps = 0;
   U.cal_armed = 0;
@@ -436,6 +445,13 @@ static void dt_go(uint8_t view, uint8_t sel) {
   U.sel = sel;
   U.dirty = true;
 }
+#ifdef DT_SCAN_GROUPS
+// The list of the groups of bands, before a multi-band scan (from = 1 the menu, 2 the scan screen)
+static void dt_scan_groups(uint8_t from) {
+  dt_go(V_GROUPS, U.multi_group < DT_GROUPS ? U.multi_group : 0);
+  U.scan_pick = from;
+}
+#endif
 
 static void dt_save_config(void) { config_save(); }
 
@@ -685,7 +701,13 @@ static const char *dt_help_text(uint8_t view) {
 #endif
                           "#TRIMMING\nSHORTEN: the dip is below your target, so the antenna is too long. LENGTHEN: it is too short.\n"
                           "#KEYS\nThe arrows step bands, BAND opens the list, SAVE keeps the result to compare later.";
-  case V_MULTI:    return "#MULTI-BAND SCAN\nSweeps every band of a group, one at a time, and shows the best SWR and its frequency in each. Good for fan dipoles, EFHWs and verticals.\nGROUP picks HF, VHF/UHF, LoRa or other services. Select a band to open it in Antenna Check.";
+  case V_MULTI:    return "#MULTI-BAND SCAN\nSweeps every band of a group, one at a time, and shows the best SWR and its frequency in each. Good for fan dipoles, EFHWs and verticals.\n"
+#ifdef DT_SCAN_GROUPS
+                          "GROUP lists the groups of bands to scan. Select a band to open it in Antenna Check.";
+#else
+                          "GROUP picks HF, VHF/UHF, LoRa or other services. Select a band to open it in Antenna Check.";
+#endif
+
   case V_COAXT:    return "#COAX TEST\nMeasures a cable's impedance (Z0) and, if you know its real length, its velocity factor (VF). Handy for unmarked coax and home-made lines.\n"
                           "Measure with the far end open, then shorted: Z0 = square root of (Z open x Z short), so it needs no length or VF. Needs the HF calibration (and VHF/UHF for short cables).\n"
                           "USE VF saves the measured VF as Cable Check's custom VF.";
@@ -909,15 +931,30 @@ static void dt_build_model(void) {
     }
     M.n_items = U.multi_n;
     M.note = U.multi_busy ? DT_SCANNING_NOTE :
+#ifdef DT_SCAN_GROUPS
+             "Best SWR and its frequency in MHz. Select a band to tune it. GROUP lists the groups of bands.";
+#else
              "Best SWR and its frequency in MHz. Select a band to tune it. GROUP picks HF, VHF/UHF, LoRa or other.";
+#endif
     dt_set_keys("MENU", "GROUP", "SCAN", "OPEN");
     break;
   }
   case V_GROUPS:
+#ifdef DT_SCAN_GROUPS
+    M.screen = DT_SCR_LIST; M.title = U.scan_pick ? "SCAN WHICH GROUP" : "BANDS";
+#else
     M.screen = DT_SCR_LIST; M.title = "BANDS";
+#endif
     for (int i = 0; i < DT_GROUPS; i++) { M.items[i].label = dt_groups[i].name; M.items[i].value = dt_groups[i].span; }
     M.n_items = DT_GROUPS;
     M.note = "Pick a group, then a band. Bands without a calibration go straight to the calibration steps.";
+#ifdef DT_SCAN_GROUPS
+    if (U.scan_pick) {
+      M.note = "Pick a group: every band in it is swept, one at a time, and the best SWR of each is listed.";
+      dt_set_keys("BACK", "UP", "DOWN", "SCAN");
+      break;
+    }
+#endif
 #ifdef DT_CUSTOM_RANGE
     { static char span[28];                        // "1234.567-1234.567 MHz"
       M.items[DT_GROUPS].label = "Custom range";
@@ -2540,7 +2577,11 @@ static int dt_list_len(void) {
     case V_CHOKE:     return U.multi_n;
 #endif
 #ifdef DT_CUSTOM_RANGE
+#ifdef DT_SCAN_GROUPS
+    case V_GROUPS:    return DT_GROUPS + (U.scan_pick ? 0 : 1);   // and Custom range, not for a scan
+#else
     case V_GROUPS:    return DT_GROUPS + 1;        // and Custom range
+#endif
     case V_CUSTOM:    return 3;
 #else
     case V_GROUPS:    return DT_GROUPS;
@@ -2629,7 +2670,15 @@ static void dt_back(void) {
     case V_MENU:      if (dt_band >= 0) dt_open_check(); else dt_go(V_GROUPS, 0); break;
     case V_CHECK:     dt_go(V_MENU, M_CHECK); break;
     case V_MULTI:     dt_go(V_MENU, M_MULTI); break;
+#ifdef DT_SCAN_GROUPS
+    case V_GROUPS:
+      if (U.scan_pick == 2) dt_go(V_MULTI, 0);
+      else if (U.scan_pick) dt_go(V_MENU, M_MULTI);
+      else dt_go(dt_band >= 0 ? V_CHECK : V_MENU, 0);
+      break;
+#else
     case V_GROUPS:    dt_go(dt_band >= 0 ? V_CHECK : V_MENU, 0); break;
+#endif
     case V_BANDS:     dt_go(V_GROUPS, U.group); break;
     case V_CAL_SETUP: dt_go(V_MENU, M_CAL); break;
     // An abandoned calibration: dt_cal_begin() cleared the one in use, so load the saved one
@@ -3063,7 +3112,11 @@ static void dt_select(void) {
   case V_MENU:
     switch (U.sel) {
       case M_CHECK:    if (dt_band >= 0) dt_open_check(); else dt_go(V_GROUPS, 0); break;
+#ifdef DT_SCAN_GROUPS
+      case M_MULTI:    dt_scan_groups(1); break;
+#else
       case M_MULTI:    dt_multi_reset(); dt_go(V_MULTI, 0); dt_multi_scan(); break;
+#endif
       case M_TUNE:     dt_tune_open(); break;
       case M_CABLE:    dt_go(V_CABLE, 0); break;
       case M_SAVED:    U.del_armed = 0; { int n = dt_saved_count(); dt_go(V_SAVED, n ? n - 1 : 0); } break;
@@ -3107,6 +3160,13 @@ static void dt_select(void) {
     break;
 #endif
   case V_GROUPS: {
+#ifdef DT_SCAN_GROUPS
+    if (U.scan_pick) {                             // scan this group
+      U.multi_group = U.sel;
+      dt_multi_reset(); dt_go(V_MULTI, 0); dt_multi_scan();
+      break;
+    }
+#endif
 #ifdef DT_CUSTOM_RANGE
     if (U.sel == DT_GROUPS) { dt_custom_open(); break; }
 #endif
@@ -3288,7 +3348,11 @@ static void dt_key(int k) {
   case V_MULTI:
     if (U.multi_busy) break;
     if (k == 0) dt_back();
+#ifdef DT_SCAN_GROUPS
+    if (k == 1) dt_scan_groups(2);
+#else
     if (k == 1) { U.multi_group = (U.multi_group + 1) % DT_GROUPS; dt_multi_reset(); U.sel = 0; U.dirty = true; dt_multi_scan(); }
+#endif
     if (k == 2) dt_multi_scan();
     if (k == 3) dt_select();
     break;
