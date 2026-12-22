@@ -238,7 +238,7 @@ static void soft_keys(const dt_model_t *m) {
   for (int pos = 0; pos < n; pos++) {
     int x, w, k = key_index(n, pos);
     key_geometry(m, pos, &x, &w);
-    bool main = (k == n - 1);
+    bool main = m->key_main ? k == m->key_main : k == n - 1;
     // Every key is drawn as a button (filled, outlined, a gap between keys) so it
     // reads as one in every theme; the main action is filled with the accent color
     int bx = x + 2, bw = w - 4, by = DT_KEYS_Y + 4, bh = DT_KEYS_H - 7;

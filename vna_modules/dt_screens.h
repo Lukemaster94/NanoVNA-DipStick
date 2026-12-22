@@ -111,6 +111,7 @@ typedef struct {
   // keys along the bottom (up to 5, last one is the main action); NULL = unused.
   // DT_KEY_DOWN / DT_KEY_UP draw as a triangle instead of text.
   const char *keys[5];
+  uint8_t key_main;            // index in keys[] of the highlighted key; 0: the last one (as every screen has it)
   uint8_t key_wide_last;       // 1: the main action (last in keys[]) takes double width
   // antenna check
   uint8_t flags;
