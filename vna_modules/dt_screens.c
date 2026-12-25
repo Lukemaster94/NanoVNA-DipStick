@@ -146,6 +146,14 @@ static void status_bar(const dt_model_t *m) {
     dt_vline(r, 0, h, 1, T->border);
   }
 #endif
+#ifdef DT_LITEVNA
+  if (m->hold) {                                      // the sweep is held
+    w = dt_text_width(&dt_font_small, "HOLD") + 12;
+    r -= w;
+    dt_text(r + 6, 5, &dt_font_small, T->warn, DT_LEFT, "HOLD");
+    dt_vline(r, 0, h, 1, T->border);
+  }
+#endif
   if (m->z75) {
     w = dt_text_width(&dt_font_small, "75 " OHM) + 12;
     r -= w;
@@ -708,6 +716,9 @@ static void build_check(const dt_model_t *m) {
   }
   dt_vdash(graph_x(m, m->target), G_Y, G_H, 1, 2, 3, T->accent);
   dt_text(G_X + 4, graph_y(2.0f) - 13, &dt_font_small, T->two_line, DT_LEFT, "2:1");
+#ifdef DT_LITEVNA
+  if (ok) dt_text(G_X + G_W - 4, G_Y + 3, &dt_font_small, m->hold ? T->warn : T->muted, DT_RIGHT, m->hold ? "HELD: tap to go on" : "tap to hold");
+#endif
   if (m->ref_curve && m->ref_n >= 2) {             // saved result, thin and muted under the live curve
     int16_t *pts = dt_pts;
     for (int i = 0; i < m->ref_n; i++) {
@@ -1594,6 +1605,9 @@ static void build_chart(const dt_model_t *m) {
   if (m->chart == DT_CHART_LOSS) {                    // the marker's loss or gain, and the least loss in the sweep
     if (m->s21_need) { s21_need(m, y + 12); soft_keys(m); return; }
     dt_text(18, y + 6, &dt_font_small, T->muted, DT_LEFT, "MARKER");
+#ifdef DT_LITEVNA
+    if (ok) dt_text(DT_W / 2, y + 6, &dt_font_small, m->hold ? T->warn : T->muted, DT_CENTER, m->hold ? "HELD: tap to go on" : "tap here to hold");
+#endif
     if (ok) {
 #ifdef DT_FREQ64
       char *p = fmt_mark(b1, m->mk_f);
@@ -1620,6 +1634,9 @@ static void build_chart(const dt_model_t *m) {
   }
 #endif
   dt_text(18, y + 6, &dt_font_small, T->muted, DT_LEFT, "MARKER");
+#ifdef DT_LITEVNA
+  if (ok) dt_text(DT_W / 2, y + 6, &dt_font_small, m->hold ? T->warn : T->muted, DT_CENTER, m->hold ? "HELD: tap to go on" : "tap here to hold");
+#endif
   if (ok) {
 #ifdef DT_FREQ64
     char *p = fmt_mark(b1, m->mk_f);

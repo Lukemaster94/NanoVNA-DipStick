@@ -206,16 +206,17 @@ static const properties_t *get_properties(int id) { return slot_used[id] ? &slot
 // As main.c: a sweep that completed is fresh until update_frequencies() changes what is swept.
 // set_sweep_frequency() and load_properties() always call it, set_sweep_points() when the count changes.
 static bool dt_sweep_fresh;
-static void set_sweep_points(int n) { if (n != sweep_points) dt_sweep_fresh = false; sweep_points = n; }
+static uint8_t dt_hold;                  // as dipstick.c: HOLD, ended by whatever changes what is swept
+static void set_sweep_points(int n) { if (n != sweep_points) { dt_sweep_fresh = false; dt_hold = 0; } sweep_points = n; }
 static void set_sweep_frequency(int t, freq_t f) {
-  dt_sweep_fresh = false;
+  dt_sweep_fresh = false; dt_hold = 0;
   if (t == ST_CW) { frequency0 = frequency1 = f; return; }
   if (t == ST_START) { frequency0 = f; if (frequency1 < f) frequency1 = f; }
   else { frequency1 = f; if (frequency0 > f) frequency0 = f; }
 }
 static int load_properties(int id) {
   const properties_t *p = &slots[id];
-  dt_sweep_fresh = false;
+  dt_sweep_fresh = false; dt_hold = 0;
   cal_status = p->_cal_status; cal_frequency0 = p->_cal_frequency0; cal_frequency1 = p->_cal_frequency1;
   cal_sweep_points = p->_cal_sweep_points; frequency0 = p->_frequency0; frequency1 = p->_frequency1; sweep_points = p->_sweep_points;
   current_props._reserved = p->_reserved;
@@ -497,6 +498,7 @@ static void check_key_labels(void) {
   }
 }
 static void loop_once(void) {           // one pass of the firmware's main loop
+  if (dt_hold) { if (!dt_ui_draw(0)) {} sim_now += 300; return; }   // held: no sweep, the screen stays
   sim_sweep();
   dt_sweep_fresh = true;                 // main.c: the sweep completed
   if (!dt_ui_draw(REDRAW_PLOT)) {}

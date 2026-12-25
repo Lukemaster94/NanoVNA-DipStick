@@ -522,6 +522,9 @@ static void dt_go(uint8_t view, uint8_t sel) {
 #ifdef DT_BAND_PICK
   if (view != V_GROUPS && view != V_BANDS) U.band_pick = 0;
 #endif
+#ifdef DT_LITEVNA
+  dt_hold = 0;                                     // HOLD ends with the screen
+#endif
   U.vf_edit = 0;
   U.about_taps = 0;
   U.cal_armed = 0;
@@ -972,6 +975,9 @@ static void dt_build_model(void) {
   M.cal = -1;
   M.sel = U.sel;
   M.z75 = (DT_CFG_FLAGS & DT_FLAG_Z75) != 0;
+#ifdef DT_LITEVNA
+  M.hold = dt_hold;
+#endif
   M.help = dt_help_text(U.view) != NULL;
 #ifdef DT_PORT_EXT
   { static char et[16];                            // on every screen that shows S11, so no one reads shifted values unawares
@@ -4455,6 +4461,15 @@ static void dt_help_open(void) {
   dt_go(V_HELP, 0);
 }
 
+#ifdef DT_LITEVNA
+// HOLD: stop sweeping and keep the last sweep on the screen, so a reading can be read in peace (or a photo taken).
+// Only with a sweep on the screen; whatever changes what is swept, or leaving the screen, ends it.
+static void dt_hold_toggle(void) {
+  if (!dt_hold && !U.have) return;
+  dt_hold ^= 1;
+  U.dirty = true;
+}
+#endif
 static void dt_touch(int lx, int ly) {
   int x, y;
   dt_touch_to_portrait(lx, ly, &x, &y);
@@ -4534,6 +4549,10 @@ static void dt_touch(int lx, int ly) {
     dt_mode_cycle(1);
     U.dirty = true;
   }
+#ifdef DT_LITEVNA
+  if (U.view == V_CHECK && y >= DT_CHECK_MODE_Y + DT_CHECK_MODE_H) { dt_hold_toggle(); return; }   // tap the graph: hold the sweep, or go on
+  if (U.view == V_CHART && y >= DT_STATUS_H && y < DT_CHART_Y) { dt_hold_toggle(); return; }                            // tap the marker card: the same
+#endif
   if (U.view == V_TUNE && y < DT_STATUS_H + 100) dt_go(V_MENU, M_TUNE);
   if (U.view == V_TUNE && y >= DT_STATUS_H + 100 && y < DT_STATUS_H + 100 + DT_CHECK_ROW_H) {   // tap FREQUENCY: type it
     dt_kp_open();

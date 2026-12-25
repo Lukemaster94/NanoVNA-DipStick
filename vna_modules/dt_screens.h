@@ -119,6 +119,9 @@ typedef struct {
   int8_t cal;                  // 1 ok, 2 starter (approximate), 0 none, -1 not shown
   uint8_t help;                // a help page exists: tap the title for it
   uint8_t z75;                 // 75 ohm reference in use
+#ifdef DT_LITEVNA
+  uint8_t hold;                // the sweep is held: the screen shows the last one
+#endif
   int8_t battery;              // percent, -1 unknown
   // keys along the bottom (up to 5, last one is the main action); NULL = unused.
   // DT_KEY_DOWN / DT_KEY_UP draw as a triangle instead of text.
