@@ -4537,6 +4537,9 @@ static void dt_touch(int lx, int ly) {
     if (U.about_taps < 5 && ++U.about_taps == 5) U.dirty = true;
     return;
   }
+#ifdef DT_LITEVNA
+  if (U.view == V_CHECK && x >= DT_W - 14 - 110 - 8 && y >= DT_STATUS_H && y < DT_STATUS_H + 44 && (dt_hold || U.have)) { dt_hold_toggle(); return; }   // the HOLD button on the SWR card
+#endif
   if (U.view == V_CHECK && y < DT_STATUS_H + 100) dt_go(V_MENU, M_CHECK);   // tap the SWR to open the menu
   if (U.view == V_CHECK && y >= DT_CHECK_TARGET_Y && y < DT_CHECK_TARGET_Y + DT_CHECK_ROW_H) {   // tap TARGET: type it
     dt_kp_open_target();
@@ -4550,7 +4553,6 @@ static void dt_touch(int lx, int ly) {
     U.dirty = true;
   }
 #ifdef DT_LITEVNA
-  if (U.view == V_CHECK && y >= DT_CHECK_MODE_Y + DT_CHECK_MODE_H) { dt_hold_toggle(); return; }   // tap the graph: hold the sweep, or go on
   if (U.view == V_CHART && y >= DT_STATUS_H && y < DT_CHART_Y) { dt_hold_toggle(); return; }                            // tap the marker card: the same
 #endif
   if (U.view == V_TUNE && y < DT_STATUS_H + 100) dt_go(V_MENU, M_TUNE);

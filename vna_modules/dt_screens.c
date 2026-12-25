@@ -146,14 +146,6 @@ static void status_bar(const dt_model_t *m) {
     dt_vline(r, 0, h, 1, T->border);
   }
 #endif
-#ifdef DT_LITEVNA
-  if (m->hold) {                                      // the sweep is held
-    w = dt_text_width(&dt_font_small, "HOLD") + 12;
-    r -= w;
-    dt_text(r + 6, 5, &dt_font_small, T->warn, DT_LEFT, "HOLD");
-    dt_vline(r, 0, h, 1, T->border);
-  }
-#endif
   if (m->z75) {
     w = dt_text_width(&dt_font_small, "75 " OHM) + 12;
     r -= w;
@@ -542,13 +534,12 @@ static int graph_y(float swr) {
 #ifdef DT_LITEVNA
 // The HOLD button: drawn where a tap holds the sweep (Antenna Check under the graph, the charts' marker card).
 // It stands out while the sweep runs, and turns into a filled RESUME while held.
-static void hold_button(int cx, int y, int h, bool held) {
-  const int w = 70;
+static void hold_button(int cx, int y, int w, int h, bool held) {
   if (held) {
     dt_rect(cx - w / 2, y, w, h, T->warn);
     dt_text(cx, y + (h - dt_font_small.height) / 2, &dt_font_small, T->bg, DT_CENTER, "RESUME");
   } else {
-    dt_frame(cx - w / 2, y, w, h, 1, T->accent);
+    dt_frame(cx - w / 2, y, w, h, 2, T->accent);
     dt_text(cx, y + (h - dt_font_small.height) / 2, &dt_font_small, T->accent_text, DT_CENTER, "HOLD");
   }
 }
@@ -575,14 +566,19 @@ static void build_check(const dt_model_t *m) {
     else if (ts <= 1.5f)       { tag = "GOOD"; tc = T->good; }
     else if (ts <= 2.0f)       { tag = "OK";   tc = T->text; }
     else                       { tag = "HIGH"; tc = T->warn; }
+#ifdef DT_LITEVNA
+    hold_button(DT_W - 14 - 55, y + 4, 110, 30, m->hold);   // the HOLD button: big, top right of the SWR card
+    dt_text(DT_W - 14, y + 36, &dt_font_big, tc, DT_RIGHT, tag);
+#else
     dt_text(DT_W - 14, y + 26, &dt_font_big, tc, DT_RIGHT, tag);
+#endif
 #ifdef DT_LITEVNA
     if (m->ref_curve && m->ref_t_swr > 0 && !DT_ROUGH(m)) {          // COMPARE: the saved result's SWR here, and which is better
       const char *vd = m->ref_cmp > 0 ? "BETTER" : m->ref_cmp < 0 ? "WORSE" : "ABOUT THE SAME";
-      dt_text(DT_W - 14, y + 56, &dt_font_small, m->ref_cmp > 0 ? T->good : m->ref_cmp < 0 ? T->warn : T->text, DT_RIGHT, vd);
+      dt_text(DT_W - 14, y + 58, &dt_font_small, m->ref_cmp > 0 ? T->good : m->ref_cmp < 0 ? T->warn : T->text, DT_RIGHT, vd);
       cat(b2, "was ");
       if (m->ref_t_swr < 9.995f) dt_fmt_fixed(b2 + 4, m->ref_t_swr, 2); else cat(b2 + 4, "HI");
-      dt_text(DT_W - 14 - dt_text_width(&dt_font_small, vd) - 8, y + 56, &dt_font_small, T->muted, DT_RIGHT, dt_strdup(b2));
+      dt_text(DT_W - 14 - dt_text_width(&dt_font_small, vd) - 8, y + 58, &dt_font_small, T->muted, DT_RIGHT, dt_strdup(b2));
     } else
 #endif
     dt_text(DT_W - 14, y + 56, &dt_font_small, T->muted, DT_RIGHT, DT_ROUGH(m) ? "rough reading" : m->ref_label ? m->ref_label :
@@ -768,12 +764,7 @@ static void build_check(const dt_model_t *m) {
 #endif
   dt_text(G_X, G_Y + G_H + 4, &dt_font_small, T->muted, DT_LEFT, dt_strdup(b1));
 #ifdef DT_FREQ64
-#ifdef DT_LITEVNA
-  dt_text(G_X + dt_text_width(&dt_font_small, b1) + 8, G_Y + G_H + 4, &dt_font_small, T->muted, DT_LEFT, ghz ? "GHz" : "MHz");   // the unit beside the start, the middle is the HOLD button
-  if (ok) hold_button(DT_W / 2, G_Y + G_H + 1, 15, m->hold);
-#else
   dt_text(DT_W / 2, G_Y + G_H + 4, &dt_font_small, T->muted, DT_CENTER, ghz ? "GHz" : "MHz");
-#endif
 #else
   dt_text(DT_W / 2, G_Y + G_H + 4, &dt_font_small, T->muted, DT_CENTER, "MHz");
 #endif
@@ -1625,7 +1616,7 @@ static void build_chart(const dt_model_t *m) {
     if (m->s21_need) { s21_need(m, y + 12); soft_keys(m); return; }
     dt_text(18, y + 6, &dt_font_small, T->muted, DT_LEFT, "MARKER");
 #ifdef DT_LITEVNA
-    if (ok) hold_button(DT_W / 2, y + 3, 17, m->hold);
+    if (ok) hold_button(DT_W / 2, y + 2, 92, 20, m->hold);
 #endif
     if (ok) {
 #ifdef DT_FREQ64
@@ -1654,7 +1645,7 @@ static void build_chart(const dt_model_t *m) {
 #endif
   dt_text(18, y + 6, &dt_font_small, T->muted, DT_LEFT, "MARKER");
 #ifdef DT_LITEVNA
-  if (ok) hold_button(DT_W / 2, y + 3, 17, m->hold);
+  if (ok) hold_button(DT_W / 2, y + 2, 92, 20, m->hold);
 #endif
   if (ok) {
 #ifdef DT_FREQ64
