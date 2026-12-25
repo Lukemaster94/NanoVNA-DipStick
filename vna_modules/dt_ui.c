@@ -1741,13 +1741,30 @@ static uint16_t dt_dbg_renders, dt_dbg_flushes, dt_dbg_sweeps, dt_dbg_trace = 3;
 #define DT_STEP(...) do {} while (0)
 #endif
 
+#ifndef DT_PANEL_EPOCH
+#define DT_PANEL_EPOCH() 0u                        // the port says when someone else drew on the panel (dipstick.c)
+#endif
+#ifdef DT_PERF
+// Timing for a test build: the last 8 screen draws, in CPU cycles (dipstick.c reads them for the console's `perf`)
+typedef struct { uint8_t view, sent, skipped; uint32_t build, total, spi; } dt_perf_t;
+static dt_perf_t dt_perf[8];
+static uint8_t dt_perf_n;
+static uint32_t dt_perf_spi;
+static uint8_t dt_perf_sent;
+#endif
 static void dt_flush(int y, int h, const uint16_t *buf) {
   (void)buf;                       // buf is spi_buffer, which lcd_bulk sends
 #ifdef DT_DEBUG
   if (dt_dbg_trace && y == 0) DT_LOG(" flush y0 h%d", h);
   dt_dbg_flushes++;
 #endif
+#ifdef DT_PERF
+  uint32_t t0 = DT_CYC();
+#endif
   lcd_bulk(0, y, DT_DW, h);   // real pixels (the same as DT_W on the H4)
+#ifdef DT_PERF
+  dt_perf_spi += DT_CYC() - t0; dt_perf_sent++;
+#endif
 }
 
 // The H4's chip has 8 KB more RAM at 0x10000000 (CCM). Only the processor can reach it, not DMA:
@@ -1765,12 +1782,27 @@ static void dt_render(void) {
   // (pointers), so it gets the same room for points and text
   static uint32_t DT_CCM dt_gfx_mem[(8020 + (DT_MAX_PRIMS - 150) * 20 + (sizeof(void *) - 4) * 2 * DT_MAX_PRIMS) / 4];
   DT_STEP("render v%d", U.view);
+#ifdef DT_LITEVNA
+  { static uint32_t seen_epoch;                    // something else drew on the panel (info screen, saving note, screenshot):
+    uint32_t e = DT_PANEL_EPOCH();                 // every band has to go out again
+    if (e != seen_epoch) { seen_epoch = e; dt_gfx_invalidate(); } }
+#endif
+#ifdef DT_PERF
+  uint32_t pt0 = DT_CYC(); dt_perf_spi = 0; dt_perf_sent = 0;
+#endif
   dt_gfx_set_memory(dt_gfx_mem, sizeof dt_gfx_mem);
   dt_build_model();
   DT_STEP(" model ok scr%d stars%d", M.screen, M.stars);
   dt_screen_build(&M);
   DT_STEP(" built %d prims ovf%d", dt_gfx_prim_count(), dt_gfx_overflow());
+#ifdef DT_PERF
+  uint32_t pt1 = DT_CYC();
+#endif
   dt_gfx_render(0, DT_H, spi_buffer, SPI_BUFFER_SIZE, dt_flush);
+#ifdef DT_PERF
+  { dt_perf_t *r = &dt_perf[dt_perf_n++ & 7]; r->view = U.view; r->build = pt1 - pt0; r->total = DT_CYC() - pt0;
+    r->spi = dt_perf_spi; r->sent = dt_perf_sent; r->skipped = (uint8_t)dt_gfx_skipped; }
+#endif
   DT_STEP(" rendered");
 #ifdef DT_DEBUG
   dt_dbg_renders++;

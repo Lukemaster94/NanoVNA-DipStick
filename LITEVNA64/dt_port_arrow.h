@@ -45,25 +45,11 @@ static const int16_t pp_coil[] = {
 #define PP_COIL_N 33
 
 
-/* A closed shape from a table of quarter-pixel points, cut off at y = bot */
-static void pp_fill(const int16_t *q, int n, int oy, int bot, dt_color_t c) {
-  int16_t xy[2 * 34];
-  int k = 0;
-  for (int i = 0; i < n && k < 32; i++, k++) {
-    int y = ((q[2 * i + 1] + 2) >> 2) + oy;
-    xy[2 * k]     = (int16_t)((q[2 * i] + 2) >> 2);
-    xy[2 * k + 1] = (int16_t)(y > bot ? bot : y);
-  }
-  xy[2 * k] = xy[2 * (k - 1)]; xy[2 * k + 1] = (int16_t)bot; k++;   /* straight down ... */
-  xy[2 * k] = xy[0];           xy[2 * k + 1] = (int16_t)bot; k++;   /* ... and back along the bottom */
-  dt_poly(xy, k, c);
-}
-/* The same table, moved down by oy pixels, drawn as a smooth line of thick4 quarter pixels */
-static void pp_path(const int16_t *q, int n, int oy, int thick4, dt_color_t c) {
-  int16_t t[2 * PP_CABLE_N];                                      /* the longest table */
-  for (int i = 0; i < n; i++) { t[2 * i] = q[2 * i]; t[2 * i + 1] = (int16_t)(q[2 * i + 1] + 4 * oy); }
-  dt_aapath(t, n, thick4, c);
-}
+#ifndef PP_TABLES_ONLY
+/* The shaded shapes (panel fill, the outline, the cable, the coil) are baked from the tables above into
+   dt_port_runs.h by gen_port_runs.c: shapes as runs of pixels with one coverage each, drawn by dt_aaruns() without
+   any computing of edges. Change a table: run the program again. */
+#include "dt_port_runs.h"
 /* One SMA connector standing on the recess floor: hex nut, then the threaded barrel with its rounded end */
 static void pp_sma(int cx, int oy, int on) {
   int y = oy + PP_FLOOR;
@@ -85,8 +71,8 @@ static void pp_sma(int cx, int oy, int on) {
 enum { PP_ONE = 0, PP_THRU = 1, PP_PART = 2, PP_DUT = 3, PP_CHOKE = 4 };   /* DUT: a box PART, CHOKE: a coil */
 static void pp_draw(int oy, int kind) {
   int bot = oy ? oy + 88 : 92;
-  pp_fill(pp_outline, PP_OUTLINE_N, oy, bot, T->panel);
-  pp_path(pp_outline, PP_OUTLINE_N, oy, 8, T->border);            /* 2 px wide */
+  dt_aaruns(oy ? &pp_t_fill88 : &pp_t_fill92, 0, oy, T->panel);   /* the recess and what is below it, cut off at bot */
+  dt_aaruns(&pp_t_outline, 0, oy, T->border);                     /* 2 px wide */
   if (oy) dt_hline(0, bot - 1, DT_W, 2, T->border);
   pp_sma(PP_X1, oy, kind != PP_ONE ? 1 : 0);
   pp_sma(DT_W - PP_X1, oy, 1);
@@ -97,11 +83,11 @@ static void pp_draw(int oy, int kind) {
     dt_text(DT_W - PP_X1, oy + PP_FLOOR + 27, &dt_font_small, T->muted, DT_CENTER, "S11");
   } else {
     if (kind == PP_CHOKE) {                                       /* wire from each center pin to the coil in the middle */
-      pp_path(pp_cable, PP_CABLE_L, oy, 12, T->accent);
-      pp_path(pp_cable + 2 * PP_CABLE_R, PP_CABLE_N - PP_CABLE_R, oy, 12, T->accent);
-      pp_path(pp_coil, PP_COIL_N, oy, 12, T->accent);
+      dt_aaruns(&pp_t_cable_l, 0, oy, T->accent);
+      dt_aaruns(&pp_t_cable_r, 0, oy, T->accent);
+      dt_aaruns(&pp_t_coil, 0, oy, T->accent);
     } else
-    pp_path(pp_cable, PP_CABLE_N, oy, 12, T->accent);             /* leaves each connector straight up and arches over */
+    dt_aaruns(&pp_t_cable, 0, oy, T->accent);             /* leaves each connector straight up and arches over */
     dt_text(PP_X1, oy + PP_FLOOR + 5, &dt_font_big, T->accent_text, DT_CENTER, "PORT 2");
     dt_text(DT_W - PP_X1, oy + PP_FLOOR + 5, &dt_font_big, T->accent_text, DT_CENTER, "PORT 1");
     if (kind == PP_THRU)
@@ -122,3 +108,4 @@ static void port_arrow(void) { pp_draw(0, PP_ONE); }
 static void thru_arrow(void) { pp_draw(0, PP_THRU); }
 #endif
 #define DT_PORT1_HINT "Screw the OPEN onto PORT 1, the solid connector on the right. Finger-tight is enough."
+#endif /* PP_TABLES_ONLY */

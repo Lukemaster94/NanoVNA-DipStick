@@ -24,6 +24,9 @@
 #define LV_NO_SYNTH 2                  /* lv_init: the low-band signal source does not answer */
 int  lv_init(void);
 
+uint32_t lv_panel_epoch(void);         /* changes whenever something other than DipStick's display list drew on the panel */
+uint32_t lv_cycles(void);              /* CPU cycle counter (timing) */
+uint32_t lv_cycles_per_us(void);
 uint32_t lv_ms(void);                  /* milliseconds since power-on; also keeps USB and the watchdog served */
 void lv_sleep_ms(uint32_t ms);
 int  lv_usb_busy(void);                /* a computer is setting up the USB link: nothing may block for now */
@@ -36,7 +39,7 @@ void lv_sweep_begin(void);
 void lv_set_averaging(int n);          /* captures per point; 0 = by frequency */
 
 void lv_lcd_rotation(int alt);         /* 0: ports on top, 1: turned half a turn */
-void lv_blit_swapped(int x, int y, int w, int h, uint16_t *px);   /* px: bytes swapped, as DipStick draws; changed in place */
+void lv_blit(int x, int y, int w, int h, uint16_t *px);   /* pixels as RGB565, sent as 16-bit frames */
 void lv_fill(int x, int y, int w, int h, uint16_t c);
 void lv_text(int x, int y, const char *s, uint16_t fg, uint16_t bg, int scale);
 int  lv_text_width(const char *s, int scale);

@@ -31,6 +31,25 @@ void console_line(char *line)
                  "bootloader  restart ready for a firmware file\r\n"
                  "reset       restart\r\n");
     }
+#ifdef DT_PERF
+    else if (streq(line, "perf")) {                  // timing of the last screen draws (test build)
+        extern uint8_t dt_gfx_skip_on; extern uint8_t lcd_spi_fast; extern uint8_t lcd_pix16;
+        extern int dipstick_perf_get(int, uint32_t *);
+        if (streq(args, "off")) { dt_gfx_skip_on = 0; con_puts("every band is sent\r\n"); return; }
+        if (streq(args, "on")) { dt_gfx_skip_on = 1; con_puts("only changed bands are sent\r\n"); return; }
+        if (streq(args, "spi2")) { lcd_spi_fast = 1; con_puts("panel at 24 MHz\r\n"); return; }
+        if (streq(args, "pix8")) { lcd_pix16 = 0; con_puts("pixels as 8-bit frames\r\n"); return; }
+        if (streq(args, "pix16")) { lcd_pix16 = 1; con_puts("pixels as 16-bit frames\r\n"); return; }
+        if (streq(args, "spi4")) { lcd_spi_fast = 0; con_puts("panel at 12 MHz\r\n"); return; }
+        con_puts(dt_gfx_skip_on ? "only changed bands are sent; " : "every band is sent; ");
+        con_puts(lcd_spi_fast ? "panel 24 MHz, " : "panel 12 MHz, "); con_puts(lcd_pix16 ? "16-bit frames\r\n" : "8-bit frames\r\n");
+        con_puts("view  build_us  total_us  spi_us  sent  skipped   (newest first)\r\n");
+        uint32_t v[6];
+        for (int i = 0; dipstick_perf_get(i, v); i++) {
+            for (int k = 0; k < 6; k++) { con_udec(v[k]); con_puts(k == 5 ? "\r\n" : "  "); }
+        }
+    }
+#endif
     else if (streq(line, "version")) con_puts("DipStick for LiteVNA 64 " DT_BUILD " " __DATE__ " " __TIME__ " (hardware layer: AetherVNA)\r\n");
     else if (streq(line, "capture")) dipstick_screenshot();
     else if (streq(line, "shot")) {

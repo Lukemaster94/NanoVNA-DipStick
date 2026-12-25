@@ -66,6 +66,15 @@ void dt_vdash(int x, int y, int h, int t, int on, int off, dt_color_t c);
 void dt_poly(const int16_t *xy, int n, dt_color_t c);                 // filled polygon, n points
 void dt_polyline(const int16_t *xy, int n, int thick, dt_color_t c);  // open line, n points
 #ifdef DT_LITEVNA
+void dt_gfx_invalidate(void);                         // the panel was drawn on by someone else: send every band again
+extern uint16_t dt_gfx_skipped;                        // bands the last dt_gfx_render() did not need to send
+extern uint8_t dt_gfx_skip_on;                         // 0: send every band (timing comparisons)
+typedef struct {                                       // a shaded picture baked in at build time (dt_port_runs.h)
+  int16_t x0, y0; uint16_t w, h;                       // its box
+  const uint16_t *off;                                 // h + 1 offsets into runs: where each row's runs start
+  const uint32_t *runs;                                // x (9 bits) | length (9 bits) << 9 | coverage 0..15 << 18
+} dt_aaruns_t;
+void dt_aaruns(const dt_aaruns_t *t, int ox, int oy, dt_color_t c);
 void dt_aapath(const int16_t *q, int n, int thick4, dt_color_t c);    // smooth open line: q and thick4 in quarter pixels
 #endif
 // 1-bit image (n x n modules, rows of `stride` bytes, MSB first, 1 = drawn), each module scale x scale px

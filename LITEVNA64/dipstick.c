@@ -602,7 +602,7 @@ static void lcd_set_rotation(uint8_t r) {
   rot_alt = r == 1;
   lv_lcd_rotation(rot_alt);
 }
-static void lcd_bulk(int x, int y, int w, int h) { lv_blit_swapped(x, y, w, h, spi_buffer); }
+static void lcd_bulk(int x, int y, int w, int h) { lv_blit(x, y, w, h, spi_buffer); }
 
 //------------------------------------------------------------------------------
 // The jog. Left and right move, and held they go on moving. The push (PB12) selects, and held
@@ -797,7 +797,21 @@ bool dt_ui_draw(uint16_t redraw);
 void dt_ui_start(void);
 void dt_ui_enter(void);
 #include "../vna_modules/dt_analyzer.c"
+#define DT_PANEL_EPOCH() lv_panel_epoch()
+#ifdef DT_PERF
+#define DT_CYC() lv_cycles()
+#endif
 #include "../vna_modules/dt_ui.c"
+#ifdef DT_PERF
+// The console's `perf`: draw number i back from the newest (0 = newest); 0 when there is none
+int dipstick_perf_get(int i, uint32_t out[6]) {
+  if (i < 0 || i >= 8 || i >= dt_perf_n) return 0;
+  const dt_perf_t *r = &dt_perf[(dt_perf_n - 1 - i) & 7];
+  uint32_t k = lv_cycles_per_us();
+  out[0] = r->view; out[1] = r->build / k; out[2] = r->total / k; out[3] = r->spi / k; out[4] = r->sent; out[5] = r->skipped;
+  return 1;
+}
+#endif
 #ifdef DT_S21
 // Loss / Gain (the live chart), Filter Check and Choke Check with its JIG steps
 static bool sweep_wants_s21(void) {

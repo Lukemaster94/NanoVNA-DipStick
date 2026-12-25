@@ -255,7 +255,10 @@ static void *plot_scratch_memory(uint32_t *size) { *size = sizeof scratch; retur
 static void lcd_bulk(int x, int y, int w, int h) {
   for (int r = 0; r < h; r++)
     for (int c = 0; c < w; c++) {
-      uint16_t v = spi_buffer[r * w + c]; v = (uint16_t)((v >> 8) | (v << 8));
+      uint16_t v = spi_buffer[r * w + c];
+#ifndef DT_LITEVNA
+      v = (uint16_t)((v >> 8) | (v << 8));
+#endif
       fb[y + r][x + c][0] = ((v >> 11) & 31) * 255 / 31; fb[y + r][x + c][1] = ((v >> 5) & 63) * 255 / 63; fb[y + r][x + c][2] = (v & 31) * 255 / 31;
     }
 }
