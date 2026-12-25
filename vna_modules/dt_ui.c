@@ -320,6 +320,7 @@ static struct {
   uint8_t cal_inner;                   // those calibrations' slots, one bit each: cleared when the new one is saved
 #endif
   const char *exp_msg;                 // under the curve while HOLD is on: what TO SD did
+  uint8_t exp_bad;                     // ... and whether it went wrong
   const char *sd_msg;                  // result of the last SD backup / restore
 #ifdef DT_CAL_SETS
   uint8_t set_state[5];                // Cal sets: 0 empty, 1 saved, 2 saved and the same as the unit; [4]: files of the old backup
@@ -520,6 +521,9 @@ static bool dt_cx_vf_ok(void);
 #define DT_CONN_ON 0
 #endif
 static void dt_go(uint8_t view, uint8_t sel) {
+#ifdef DT_LITEVNA
+  if (view != V_KEYPAD && view != V_HELP) dt_avg_block = view == V_TUNE || (view == V_CHART && U.chart == DT_CHART_FAULT);   // Tune and Cable Fault want a quick reaction: no averaging there
+#endif
   if (view != U.view) DT_LOG("view %d -> %d", U.view, view);
   if (U.view == V_TUNE && view != V_TUNE && view != V_KEYPAD && view != V_HELP) dt_tune_leave();   // keypad and help stay in Tune Mode
 #ifdef DT_S21
@@ -1273,6 +1277,16 @@ static void dt_fault_open(void) {
   set_sweep_frequency(ST_STOP, cal_frequency1);
 }
 #endif
+#ifdef DT_LITEVNA
+static bool dt_avg_on(void) { return DT_AVG_N > 1 && !dt_avg_block && (cal_status & CALSTAT_APPLY); }   // the sweeps on this screen are averaged
+static const char *dt_avg_note(const char *note) {                  // "Jog moves the marker.  AVERAGING 4"
+  static char t[80];
+  if (!dt_avg_on() || !note) return note;
+  char *p = t; while (*note && p < t + 56) *p++ = *note++;
+  p = dt_cat(p, "   AVG "); p = dt_fmt_uint(p, DT_AVG_N); *p = 0;
+  return t;
+}
+#endif
 static void dt_build_model(void) {
   memset(&M, 0, sizeof M);
 #ifdef DT_LITEVNA
@@ -1417,7 +1431,8 @@ static void dt_build_model(void) {
 #endif
     M.keys[4] = M.uncal ? "CAL" : "SAVE";
 #ifdef DT_LITEVNA
-    if (dt_hold) { M.keys[2] = "TO SD"; M.exp_msg = U.exp_msg ? U.exp_msg : "Held. TO SD saves this sweep."; }   // while it is frozen, the BAND / CLEAR key writes it out (a band change would end the hold anyway)
+    if (dt_avg_on()) M.avg_n = (uint8_t)DT_AVG_N;
+    if (dt_hold) { M.keys[2] = "TO SD"; M.exp_msg = U.exp_msg ? U.exp_msg : dt_sweep_partial ? "Holding..." : "Held. TO SD saves this sweep."; M.note_kind = U.exp_msg ? 1 + U.exp_bad : 0; }   // while it is frozen, the BAND / CLEAR key writes it out (a band change would end the hold anyway)
 #endif
     if (ref) {
       static char title[16], lbl[24];          // "COMPARE #65535"
@@ -1799,12 +1814,12 @@ static void dt_build_model(void) {
       uint8_t st = U.set_state[i];
       M.items[i].label = names[i];
       M.items[i].value_good = 0; M.items[i].value_warn = 0;
-      if (!U.set_card)  M.items[i].value = "no card";
+      if (!U.set_card)  { M.items[i].value = "no card"; M.items[i].value_warn = 9; }
       else if (i < 4)   { M.items[i].value = st == 2 ? "in the unit" : st ? "saved" : "empty"; M.items[i].value_good = st == 2; }
       else              { if (st) { char *p = dt_fmt_uint(old, st); strcpy(p, " slots"); M.items[i].value = old; }
                           else M.items[i].value = "none"; }
     }
-    if (U.set_msg) M.items[U.sel].value = U.set_msg;
+    if (U.set_msg) { M.items[U.sel].value = U.set_msg; M.items[U.sel].value_warn = (!strcmp(U.set_msg, "no card") || !strcmp(U.set_msg, "no cal in unit") || !strcmp(U.set_msg, "no good cal")) ? 9 : 0; }
     if (U.set_arm) { M.items[U.sel].value = "press again"; M.items[U.sel].value_warn = 1; }
     M.n_items = 5;
     M.note = U.set_arm == 1 ? "SAVE again replaces this set with the calibrations in the unit."
@@ -1966,9 +1981,12 @@ static void dt_build_model(void) {
         M.loss_pk = M.ca[best]; M.loss_pk_f = getFrequency(best * (sweep_points - 1) / (n - 1));
       }
       M.note = "Jog moves the marker. Push: pick a band";
+#ifdef DT_LITEVNA
+      M.note = dt_avg_note(M.note);
+#endif
 #if defined(DT_LITEVNA) && defined(DT_BAND_PICK)
       dt_set_keys("BACK", dt_hold ? "RESUME" : "HOLD", dt_hold ? "TO SD" : "BAND", "FILTER");   // BAND = the list of bands, as everywhere; no arrows; frozen: TO SD
-      if (dt_hold) M.note = U.exp_msg ? U.exp_msg : "Held. TO SD writes the S21 curve to the card.";
+      if (dt_hold) { M.note = U.exp_msg ? U.exp_msg : dt_sweep_partial ? "Holding..." : "Held. TO SD writes the S21 curve to the card."; M.note_kind = U.exp_msg ? 1 + U.exp_bad : 0; }
 #else
       dt_set_keys("BACK", DT_KEY_DOWN, DT_KEY_UP, "FILTER");
 #endif
@@ -2017,12 +2035,15 @@ static void dt_build_model(void) {
 #endif
     }
     M.note = !M.cal ? "NO CAL: readings are rough" : "Jog moves the marker. Push: next chart";
+#ifdef DT_LITEVNA
+    M.note = dt_avg_note(M.note);
+#endif
     dt_set_keys(U.chart_adv ? "BACK" : "MENU", DT_KEY_DOWN, DT_KEY_UP, "CHART");
 #ifdef DT_BAND_PICK
     M.keys[4] = "BAND";
 #ifdef DT_LITEVNA
     M.keys[1] = dt_hold ? "RESUME" : "HOLD";       // HOLD is the first key on the left on every screen that sweeps (the arrows are not drawn)
-    if (dt_hold) { M.keys[4] = "TO SD"; M.note = U.exp_msg ? U.exp_msg : "Held. TO SD writes this sweep to the card."; }
+    if (dt_hold) { M.keys[4] = "TO SD"; M.note = U.exp_msg ? U.exp_msg : dt_sweep_partial ? "Holding..." : "Held. TO SD writes this sweep to the card."; M.note_kind = U.exp_msg ? 1 + U.exp_bad : 0; }
     M.keys[2] = U.mkb_on ? "CLEAR B" : "MARK B";   // a second marker: B stays where it is, the jog moves A, the difference is written under the chart
 #endif
 #endif
@@ -4098,6 +4119,7 @@ static void dt_export_result(int n, int what) {            // the line under the
     *p = 0;
     U.exp_msg = t;
   } else U.exp_msg = n == 0 ? "Nothing to save yet" : n == -1 ? "No SD card in the slot" : "The card did not take it";
+  U.exp_bad = n != 1;
   U.dirty = true;
 }
 #endif
@@ -5166,8 +5188,7 @@ static void dt_help_open(void) {
 static void dt_hold_toggle(void) {
   if (!dt_hold && !U.have) return;
   U.exp_msg = NULL;
-  if (!dt_hold && !dt_sweep_whole()) return;     // what is frozen is a whole sweep
-  dt_hold ^= 1; dt_avg_have = 0;                 // an average from before the pause is not this antenna's
+  dt_hold ^= 1; dt_avg_have = 0;                 // at once; a sweep a press cut short is finished by the main loop (dipstick.c). An average from before the pause is not this antenna's
   U.dirty = true;
 }
 #endif

@@ -16,27 +16,27 @@ const dt_theme_t dt_themes[DT_THEME_COUNT] = {
     DT_RGB(0,0,0),       DT_RGB(26,26,26),   DT_RGB(232,232,232), DT_RGB(255,255,255), DT_RGB(140,140,140),
     DT_RGB(207,207,207), DT_RGB(90,90,90),   DT_RGB(38,38,38),    DT_RGB(255,208,0),   DT_RGB(255,208,0),
     DT_RGB(0,0,0),       DT_RGB(46,224,127), DT_RGB(255,158,27),  DT_RGB(255,208,0),   DT_RGB(23,21,10),
-    DT_RGB(47,122,85) },
+    DT_RGB(47,122,85),   DT_RGB(255,82,70) },
   { "NIGHT",
     DT_RGB(0,0,0),       DT_RGB(22,4,4),     DT_RGB(200,70,58),   DT_RGB(255,90,74),   DT_RGB(122,42,34),
     DT_RGB(166,58,48),   DT_RGB(74,20,16),   DT_RGB(34,8,6),      DT_RGB(200,40,28),   DT_RGB(255,106,85),
     DT_RGB(0,0,0),       DT_RGB(255,138,112),DT_RGB(255,106,85),  DT_RGB(255,90,74),   DT_RGB(20,3,2),
-    DT_RGB(90,26,20) },
+    DT_RGB(90,26,20),    DT_RGB(255,170,150) },
   { "DAY",
     DT_RGB(255,255,255), DT_RGB(241,238,228),DT_RGB(26,26,26),    DT_RGB(0,0,0),       DT_RGB(94,94,94),
     DT_RGB(42,42,42),    DT_RGB(138,138,138),DT_RGB(214,210,198), DT_RGB(20,70,184),   DT_RGB(20,70,184),
     DT_RGB(255,255,255), DT_RGB(11,122,59),  DT_RGB(184,80,0),    DT_RGB(20,70,184),   DT_RGB(227,234,248),
-    DT_RGB(74,154,108) },
+    DT_RGB(74,154,108),  DT_RGB(196,30,30) },
   { "PHOSPHOR",
     DT_RGB(2,10,4),      DT_RGB(10,31,15),   DT_RGB(108,240,140), DT_RGB(184,255,200), DT_RGB(47,122,69),
     DT_RGB(88,200,116),  DT_RGB(31,90,48),   DT_RGB(14,42,22),    DT_RGB(51,255,102),  DT_RGB(51,255,102),
     DT_RGB(2,16,6),      DT_RGB(184,255,200),DT_RGB(51,255,102),  DT_RGB(51,255,102),  DT_RGB(6,24,11),
-    DT_RGB(31,90,48) },
+    DT_RGB(31,90,48),    DT_RGB(255,82,70) },
   { "CB SAFE",
     DT_RGB(0,0,0),       DT_RGB(20,26,36),   DT_RGB(232,232,232), DT_RGB(255,255,255), DT_RGB(140,148,158),
     DT_RGB(207,211,216), DT_RGB(86,96,108),  DT_RGB(35,42,51),    DT_RGB(255,158,27),  DT_RGB(255,179,71),
     DT_RGB(0,0,0),       DT_RGB(77,163,255), DT_RGB(255,158,27),  DT_RGB(255,158,27),  DT_RGB(26,20,10),
-    DT_RGB(44,92,140) },
+    DT_RGB(44,92,140),   DT_RGB(235,100,20) },
 };
 
 //------------------------------------------------------------------------------
@@ -548,7 +548,7 @@ static void build_list(const dt_model_t *m, int row_h) {
 #else
     if (it->value) {
 #endif
-      dt_color_t vc = it->value_good ? T->good : it->value_warn ? T->warn : (sel ? T->accent_text : T->muted);
+      dt_color_t vc = it->value_good ? T->good : it->value_warn == 9 ? T->bad : it->value_warn ? T->warn : (sel ? T->accent_text : T->muted);
 #ifdef DT_S21
       // Choke Check rates a band three ways: good, okay, not effective (value_warn 4, 2 and 3), and
       // marks a row it could not rate (5). Each theme shows the four in its own way:
@@ -557,7 +557,7 @@ static void build_list(const dt_model_t *m, int row_h) {
       //   Night         reds only, to keep night vision: brightest is best, dimmest is not effective
       //   Day           the same hues, darkened for a white screen
       //   CB Safe       blue, yellow, vermilion and purple, which stay apart for red-green color blindness
-      if (it->value_warn >= 2) {
+      if (it->value_warn >= 2 && it->value_warn != 9) {
         static const dt_color_t ck[DT_THEME_COUNT][4] = {     // [theme][good, okay, not effective, not rated]
           { DT_RGB(46, 224, 127),  DT_RGB(255, 208, 0),  DT_RGB(255, 82, 70),  DT_RGB(255, 158, 27) },
           { DT_RGB(255, 138, 112), DT_RGB(200, 70, 58),  DT_RGB(150, 52, 43),  DT_RGB(255, 106, 85) },
@@ -711,7 +711,8 @@ static void build_check(const dt_model_t *m) {
   }
   y += h;
 #ifdef DT_LITEVNA
-  if (m->exp_msg) dt_text(14, y - 19, &dt_font_small, T->accent_text, DT_LEFT, m->exp_msg);   // HOLD is on: the hint for TO SD, then what it did
+  if (m->exp_msg) dt_text(14, y - 19, &dt_font_small, m->note_kind == 2 ? T->bad : m->note_kind == 1 ? T->accent_text : T->muted, DT_LEFT, m->exp_msg);
+  else if (m->avg_n) { char *p = cat(b2, "AVERAGING "); p = dt_fmt_uint(p, m->avg_n); cat(p, " SWEEPS"); dt_text(14, y - 19, &dt_font_small, T->muted, DT_LEFT, dt_strdup(b2)); }   // HOLD is on: the hint for TO SD, then what it did
 #endif
   // Detail rows
   int rh = DT_CHECK_ROW_H;
@@ -772,9 +773,9 @@ static void build_check(const dt_model_t *m) {
   int ah = DT_SMALL ? 30 : 41;
   if (m->uncal) {
 #if DT_SMALL
-    dt_text(18, y + (ah - dt_font_bodyb.height) / 2, &dt_font_bodyb, T->warn, DT_LEFT, "NOT CALIBRATED \x81 PRESS CAL");
+    dt_text(18, y + (ah - dt_font_bodyb.height) / 2, &dt_font_bodyb, T->bad, DT_LEFT, "NOT CALIBRATED \x81 PRESS CAL");
 #else
-    dt_text(18, y + 5, &dt_font_bodyb, T->warn, DT_LEFT, "NOT CALIBRATED");
+    dt_text(18, y + 5, &dt_font_bodyb, T->bad, DT_LEFT, "NOT CALIBRATED");
     dt_text(18, y + 22, &dt_font_small, T->muted, DT_LEFT, "Readings are rough. Press CAL to calibrate.");
 #endif
 #ifdef DT_LITEVNA
@@ -1016,7 +1017,7 @@ static void build_tune(const dt_model_t *m) {
   y += bh + 30;
 #if !DT_SMALL
   if (m->uncal) {
-    dt_text(18, y, &dt_font_bodyb, T->warn, DT_LEFT, "NOT CALIBRATED HERE");
+    dt_text(18, y, &dt_font_bodyb, T->bad, DT_LEFT, "NOT CALIBRATED HERE");
     dt_text(18, y + 18, &dt_font_small, T->muted, DT_LEFT, "No calibration covers this frequency.");
   } else
 #ifdef DT_LITEVNA
@@ -1092,14 +1093,14 @@ static void build_cal_step(const dt_model_t *m) {
   for (int i = 0; i < 3; i++, y += rh) {
     char n[2] = {(char)('1' + i), 0};
     bool cur = (i == m->cal_step), done = (m->cal_done_mask >> i) & 1;
-    if (cur) highlight(y, rh, m->cal_warn ? T->warn : T->accent);
+    if (cur) highlight(y, rh, m->cal_warn ? T->bad : T->accent);
     else dt_hline(0, y + rh - 1, DT_W, 1, T->rule);
     dt_text(18, y + (rh - dt_font_body.height) / 2, &dt_font_body, T->muted, DT_LEFT, dt_strdup(n));
     dt_text(40, y + (rh - dt_font_big.height) / 2, &dt_font_big, cur ? T->accent_text : done ? T->muted : T->text, DT_LEFT, cal_part[i]);
     if (cur && m->cal_busy)
       dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->accent_text, DT_RIGHT, "measuring...");
     else if (cur && m->cal_warn)
-      dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->warn, DT_RIGHT, "check part");
+      dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->bad, DT_RIGHT, "check part");
     else if (cur) {
       dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->accent_text, DT_RIGHT, "now");
       tri_right(DT_W - 44, y + rh / 2, 5, T->accent_text);
@@ -1112,15 +1113,15 @@ static void build_cal_step(const dt_model_t *m) {
   if (m->cal_warn) {                               // body type: bodyb has capitals only
     int warn = m->cal_warn;
     y += 2;
-    dt_frame(14, y, DT_W - 28, 40, 2, T->warn);
+    dt_frame(14, y, DT_W - 28, 40, 2, T->bad);
     if (warn == 4 || warn == 5) {                  // 4: OPEN like the LOAD, 5: OPEN and SHORT the same part
-      dt_text(24, y + 4, &dt_font_body, T->warn, DT_LEFT,
+      dt_text(24, y + 4, &dt_font_body, T->bad, DT_LEFT,
               warn == 5 ? "OPEN and SHORT match" : m->cal_step == 2 ? "OPEN and LOAD match" : "OPEN read like a LOAD");
       dt_text(24, y + 21, &dt_font_small, T->muted, DT_LEFT, "Put the OPEN on PORT 1, press REDO.");
     } else {
       p = cat(b, "That reads like ");
       cat(p, warn == 1 ? "an OPEN" : warn == 2 ? "a SHORT" : "a LOAD");
-      dt_text(24, y + 4, &dt_font_body, T->warn, DT_LEFT, dt_strdup(b));
+      dt_text(24, y + 4, &dt_font_body, T->bad, DT_LEFT, dt_strdup(b));
       p = cat(b, "Step "); p = dt_fmt_uint(p, m->cal_step + 1); p = cat(p, " needs the ");
       p = cat(p, cal_part[m->cal_step]); cat(p, ".");
       dt_text(24, y + 21, &dt_font_small, T->muted, DT_LEFT, dt_strdup(b));
@@ -1194,7 +1195,7 @@ static void build_cal_step(const dt_model_t *m) {
   for (int i = 0; i < DT_CAL_ROWS(m); i++, y += rh) {
     char n[2] = {(char)('1' + i), 0};
     bool cur = (i == m->cal_step), done = (m->cal_done_mask >> i) & 1;
-    if (cur) highlight(y, rh, m->cal_warn ? T->warn : T->accent);
+    if (cur) highlight(y, rh, m->cal_warn ? T->bad : T->accent);
     else dt_hline(0, y + rh - 1, DT_W, 1, T->rule);
     dt_text(18, y + (rh - dt_font_body.height) / 2, &dt_font_body, T->muted, DT_LEFT, dt_strdup(n));
     dt_text(40, y + (rh - dt_font_big.height) / 2, &dt_font_big, cur ? T->accent_text : done ? T->muted : T->text, DT_LEFT, cal_part[i]);
@@ -1202,9 +1203,9 @@ static void build_cal_step(const dt_model_t *m) {
       dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->accent_text, DT_RIGHT, "measuring...");
     else if (cur && m->cal_warn)
 #ifdef DT_S21
-      dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->warn, DT_RIGHT, m->cal_thru ? "no signal" : "check part");
+      dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->bad, DT_RIGHT, m->cal_thru ? "no signal" : "check part");
 #else
-      dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->warn, DT_RIGHT, "check part");
+      dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->bad, DT_RIGHT, "check part");
 #endif
     else if (cur) {
 #ifdef DT_LITEVNA
@@ -1224,10 +1225,10 @@ static void build_cal_step(const dt_model_t *m) {
   if (m->cal_thru) {                                  // four rows leave room for two lines, not for the box
     if (m->cal_warn) {
       int16_t t[6] = {28, (int16_t)y, 40, (int16_t)(y + 22), 16, (int16_t)(y + 22)};
-      dt_poly(t, 3, T->warn);
+      dt_poly(t, 3, T->bad);
       dt_rect(27, y + 8, 2, 7, T->bg);
       dt_rect(27, y + 17, 2, 2, T->bg);
-      dt_text(50, y - 2, &dt_font_bodyb, T->warn, DT_LEFT, "PORT 2 HEARS NOTHING");
+      dt_text(50, y - 2, &dt_font_bodyb, T->bad, DT_LEFT, "PORT 2 HEARS NOTHING");
       p = cat(b, "Put the cable on both ports, or "); p = cat(p, m->keys[0] ? m->keys[0] : "SKIP"); cat(p, ".");   // SKIP, or BACK to a PORT 2 screen
       dt_text(50, y + 16, &dt_font_body, T->para, DT_LEFT, dt_strdup(b));
     } else {
@@ -1243,16 +1244,16 @@ static void build_cal_step(const dt_model_t *m) {
 #endif
   if (m->cal_warn) {
     int bh = 86;
-    dt_frame(14, y, DT_W - 28, bh, 2, T->warn);
+    dt_frame(14, y, DT_W - 28, bh, 2, T->bad);
     int16_t t[6] = {36, (int16_t)(y + 14), 48, (int16_t)(y + 36), 24, (int16_t)(y + 36)};
-    dt_poly(t, 3, T->warn);
+    dt_poly(t, 3, T->bad);
     dt_rect(35, y + 21, 2, 8, T->bg);
     dt_rect(35, y + 31, 2, 2, T->bg);
     const char *msg = NULL;
     int warn = m->cal_warn;
 #ifdef DT_DEEPVNA
     if (warn == 6 || warn == 7) {
-      dt_text(60, y + 12, &dt_font_big, T->warn, DT_LEFT, warn == 6 ? "Measurement failed" : "Invalid calibration");
+      dt_text(60, y + 12, &dt_font_big, T->bad, DT_LEFT, warn == 6 ? "Measurement failed" : "Invalid calibration");
       msg = warn == 6 ? "Check the connection and measure again." : "Redo OPEN and repeat all three steps.";
     } else
 #endif
@@ -1260,11 +1261,11 @@ static void build_cal_step(const dt_model_t *m) {
     if (warn == 4 && m->cal_bad != 7) {              // an earlier part read like a LOAD: say which, so that REDO says it too
       const char *part = cal_part[m->cal_bad == 1 ? 0 : m->cal_bad == 2 ? 1 : 2];
       p = cat(b, part); cat(p, " read like a LOAD");
-      dt_text(60, y + 12, &dt_font_big, T->warn, DT_LEFT, dt_strdup(b));
+      dt_text(60, y + 12, &dt_font_big, T->bad, DT_LEFT, dt_strdup(b));
       p = cat(b, "Put the "); p = cat(p, part); p = cat(p, " back on PORT 1 and press REDO "); cat(p, part);
       msg = dt_strdup(b);
     } else if (warn == 8) {                          // the SHORT and the LOAD measured the same part
-      dt_text(60, y + 12, &dt_font_big, T->warn, DT_LEFT, "SHORT and LOAD match");
+      dt_text(60, y + 12, &dt_font_big, T->bad, DT_LEFT, "SHORT and LOAD match");
       msg = "One of them was the wrong part. Put the SHORT on PORT 1 and press REDO SHORT.";
     } else
 #endif
@@ -1274,16 +1275,16 @@ static void build_cal_step(const dt_model_t *m) {
 #else
       bool alike = m->cal_step == 2;                 // found at the LOAD step: which of the two was wrong is not known
 #endif
-      dt_text(60, y + 12, &dt_font_big, T->warn, DT_LEFT, alike ? "OPEN and LOAD match" : "OPEN read like a LOAD");
+      dt_text(60, y + 12, &dt_font_big, T->bad, DT_LEFT, alike ? "OPEN and LOAD match" : "OPEN read like a LOAD");
       msg = alike ? "One of them was the wrong part. Put the OPEN on PORT 1 and press REDO OPEN."
                   : "Put the OPEN back on PORT 1 and press REDO OPEN.";
     } else if (warn == 5) {                          // the OPEN and SHORT steps measured the same part
-      dt_text(60, y + 12, &dt_font_big, T->warn, DT_LEFT, "OPEN and SHORT match");
+      dt_text(60, y + 12, &dt_font_big, T->bad, DT_LEFT, "OPEN and SHORT match");
       msg = "One of them was the wrong part. Put the OPEN on PORT 1 and press REDO OPEN.";   // two lines: three ran over the frame
     } else {
       p = cat(b, "That reads like ");
       p = cat(p, warn == 1 ? "an OPEN" : warn == 2 ? "a SHORT" : "a LOAD");
-      dt_text(60, y + 12, &dt_font_big, T->warn, DT_LEFT, dt_strdup(b));
+      dt_text(60, y + 12, &dt_font_big, T->bad, DT_LEFT, dt_strdup(b));
 #ifdef DT_LITEVNA
       p = cat(b, "This is the "); p = cat(p, cal_part[m->cal_step]); cat(p, ". Check the part on PORT 1 and measure again.");
 #else
@@ -1314,8 +1315,8 @@ static void build_cal_done(const dt_model_t *m) {
   status_bar(m);
 #ifdef DT_DEEPVNA
   if (m->cal_save_bad == 2) {
-    dt_frame(18, 40, 48, 48, 3, T->warn);
-    dt_text(80, 40, &dt_font_title, T->warn, DT_LEFT, "Recovery pending");
+    dt_frame(18, 40, 48, 48, 3, T->bad);
+    dt_text(80, 40, &dt_font_title, T->bad, DT_LEFT, "Recovery pending");
     wrap(18, 112, DT_W - 36, &dt_font_body, T->para,
          "New calibration is safe in the journal. Restart to retry the slot write. Do not update firmware until recovery succeeds.", 18);
     soft_keys(m);
@@ -1323,10 +1324,10 @@ static void build_cal_done(const dt_model_t *m) {
   }
 #endif
   if (m->cal_save_bad) {                      // flash did not hold it: say so plainly
-    dt_frame(18, 40, 48, 48, 3, T->warn);
-    dt_rect(39, 50, 6, 18, T->warn);           // drawn "!" (the title font has no '!')
-    dt_rect(39, 73, 6, 6, T->warn);
-    dt_text(80, 40, &dt_font_title, T->warn, DT_LEFT, "Not saved");
+    dt_frame(18, 40, 48, 48, 3, T->bad);
+    dt_rect(39, 50, 6, 18, T->bad);           // drawn "!" (the title font has no '!')
+    dt_rect(39, 73, 6, 6, T->bad);
+    dt_text(80, 40, &dt_font_title, T->bad, DT_LEFT, "Not saved");
 #ifdef DT_DEEPVNA
     dt_text(80, 76, &dt_font_small, T->muted, DT_LEFT, "Flash write or verify failed");
     wrap(18, 112, DT_W - 36, &dt_font_body, T->para,
@@ -1722,7 +1723,7 @@ static void build_rx_chart(const dt_model_t *m) {
 #define DT_NEED_PD 34
 #endif
 static void s21_need(const dt_model_t *m, int y) {
-  dt_text(18, y, &dt_font_big, T->warn, DT_LEFT, m->s21_need == 1 ? "Needs the THRU step" : "Not calibrated");
+  dt_text(18, y, &dt_font_big, T->bad, DT_LEFT, m->s21_need == 1 ? "Needs the THRU step" : "Not calibrated");
   int h = wrap(18, y + DT_NEED_PD, DT_W - 36, &dt_font_body, T->para, m->s21_need == 1 ?
                "PORT 1 and PORT 2 have not been calibrated together. Press THRU: one reading, with a cable joining the two ports." :
                "No calibration covers this band. Press CAL: the three steps on PORT 1, then the THRU step.", 18);
@@ -1808,7 +1809,7 @@ static void build_fault(const dt_model_t *m) {
   highlight(y, h, T->accent);
   dt_text(18, y + 6, &dt_font_small, T->muted, DT_LEFT, m->flt_peaks == 3 ? "WITHIN" : "ECHO AT");
   if (m->flt_nocal) {
-    dt_text(18, y + 30, &dt_font_bodyb, T->warn, DT_LEFT, "NEEDS A CALIBRATION");
+    dt_text(18, y + 30, &dt_font_bodyb, T->bad, DT_LEFT, "NEEDS A CALIBRATION");
     dt_text(18, y + 52, &dt_font_body, T->para, DT_LEFT, "Calibrate VHF / UHF (or HF) first.");
     soft_keys(m);
     return;
@@ -1865,7 +1866,7 @@ static void build_fault(const dt_model_t *m) {
   dt_text(DT_CHART_PX + DT_CHART_PW, DT_CHART_PY + DT_CHART_PH + 4, &dt_font_small, T->muted, DT_RIGHT, dt_strdup(b));
   p = cat(b1, "can tell apart "); fault_dist(p, m->flt_res, m->flt_feet);
   dt_text(DT_W / 2, DT_CHART_PY + DT_CHART_PH + 4, &dt_font_small, T->muted, DT_CENTER, dt_strdup(b1));
-  if (m->note) dt_text(DT_W / 2, DT_KEYS_Y - 16, &dt_font_small, T->muted, DT_CENTER, m->note);
+  if (m->note) dt_text(DT_W / 2, DT_KEYS_Y - 16, &dt_font_small, m->note_kind == 2 ? T->bad : m->note_kind == 1 ? T->accent_text : T->muted, DT_CENTER, m->note);
   soft_keys(m);
 }
 #endif
@@ -1911,7 +1912,7 @@ static void build_chart(const dt_model_t *m) {
       dt_text(18, y + 30, &dt_font_body, T->para, DT_LEFT, "Sweeping...");
     build_loss_chart(m);
     if (m->note)
-      dt_text(DT_W / 2, DT_KEYS_Y - 16, &dt_font_small, T->muted, DT_CENTER, m->note);
+      dt_text(DT_W / 2, DT_KEYS_Y - 16, &dt_font_small, m->note_kind == 2 ? T->bad : m->note_kind == 1 ? T->accent_text : T->muted, DT_CENTER, m->note);
     soft_keys(m);
     return;
   }
@@ -1971,7 +1972,7 @@ static void build_chart(const dt_model_t *m) {
   } else
 #endif
   if (m->note)
-    dt_text(DT_W / 2, DT_KEYS_Y - 16, &dt_font_small, T->muted, DT_CENTER, m->note);
+    dt_text(DT_W / 2, DT_KEYS_Y - 16, &dt_font_small, m->note_kind == 2 ? T->bad : m->note_kind == 1 ? T->accent_text : T->muted, DT_CENTER, m->note);
 #endif
   soft_keys(m);
 }
@@ -1986,9 +1987,9 @@ static void build_filter(const dt_model_t *m) {
   int y = DT_STATUS_H, h = 100;
   static const char *const kind[] = {"", "", "NO FILTER SHAPE", "BAND-PASS", "LOW-PASS", "HIGH-PASS", "NOTCH"};
 #ifdef DT_LITEVNA
-  if (m->s21_need) { highlight(y, h, T->warn); s21_need(m, y + 6); soft_keys(m); return; }
+  if (m->s21_need) { highlight(y, h, T->bad); s21_need(m, y + 6); soft_keys(m); return; }
 #else
-  if (m->s21_need) { highlight(y, h, T->warn); s21_need(m, y + 12); soft_keys(m); return; }
+  if (m->s21_need) { highlight(y, h, T->bad); s21_need(m, y + 12); soft_keys(m); return; }
 #endif
   highlight(y, h, T->accent);
   if (m->fl_busy) {
@@ -2000,7 +2001,7 @@ static void build_filter(const dt_model_t *m) {
     port_picture(y + h + 14, PP_PART);                // the ports with the filter between them (LiteVNA 64)
 #endif
   } else if (m->fl_type == DTM_FILT_NOSIG) {
-    dt_text(18, y + 26, &dt_font_title, T->warn, DT_LEFT, "No signal");
+    dt_text(18, y + 26, &dt_font_title, T->bad, DT_LEFT, "No signal");
     dt_text(18, y + 64, &dt_font_body, T->para, DT_LEFT, "Nothing gets from PORT 1 to PORT 2");
   } else {
     // The big number: what your band loses in it (or gains)
@@ -2172,7 +2173,7 @@ static void build_vf(const dt_model_t *m) {
       dt_rect(x + 2, ty + f->ascent - 4, dw - 4, 3, T->muted);
     x += dw;
   }
-  dt_text(18, y + h - 22, &dt_font_small, m->vf_err ? T->warn : T->muted, DT_LEFT,
+  dt_text(18, y + h - 22, &dt_font_small, m->vf_err ? T->bad : T->muted, DT_LEFT,
           m->vf_err == 2 ? "0.30 or more: check the coax's spec" : m->vf_err ? "Enter both digits" : "The 0. stays. Type two digits, then OK.");
   static const char *lbl[12] = {"1","2","3","4","5","6","7","8","9","<","0","OK"};
   for (int i = 0; i < 12; i++) {
@@ -2395,7 +2396,7 @@ static void build_keypad(const dt_model_t *m) {
   highlight(y, h, T->accent);
   const char *t = m->kp_text && *m->kp_text ? m->kp_text : NULL;
   dt_text(DT_W - 18, y + 10, &dt_font_title, t ? T->strong : T->muted, DT_RIGHT, t ? t : "0");
-  if (m->kp_err) dt_text(18, y + h - 24, &dt_font_body, T->warn, DT_LEFT, m->kp_err);
+  if (m->kp_err) dt_text(18, y + h - 24, &dt_font_body, T->bad, DT_LEFT, m->kp_err);
 #ifdef DT_PORT_EXT
   else if (m->kp_hint) dt_text(18, y + h - 24, &dt_font_small, T->muted, DT_LEFT, m->kp_hint);
 #endif
@@ -2520,7 +2521,7 @@ static void build_coaxt(const dt_model_t *m) {
     int ye = y + wrap(18, y, DT_W - 36, &dt_font_body, T->para, m->cx_step == 1
          ? "Connect the cable to PORT 1 (CH0) and leave the far end open, with nothing on it. Then press MEASURE."
          : "Put a short on the far end: a shorting plug, or the centre pin tied to the shield. Then press MEASURE.", 18);
-    if (m->cx_msg && !m->cx_busy) ye = y + 4 * 18 + 12 + wrap(18, y + 4 * 18 + 12, DT_W - 36, &dt_font_body, T->warn, m->cx_msg, 18);
+    if (m->cx_msg && !m->cx_busy) ye = y + 4 * 18 + 12 + wrap(18, y + 4 * 18 + 12, DT_W - 36, &dt_font_body, T->bad, m->cx_msg, 18);
 #ifdef DT_PORT_PICTURE
     if (!m->cx_busy && ye + 14 + 92 <= DT_KEYS_Y - 4) port_picture(ye + 14, PP_ONE);   // the cable is on PORT 1 (LiteVNA 64)
 #endif
@@ -2536,7 +2537,7 @@ static void build_coaxt(const dt_model_t *m) {
     dt_text(14, y + 4, &dt_font_huge, T->strong, DT_LEFT, dt_strdup(b1));
     dt_text(14 + w + 6, y + 62, &dt_font_big, T->text, DT_LEFT, OHM);
   } else {
-    dt_text(18, y + 34, &dt_font_big, T->warn, DT_LEFT, "Couldn't tell");
+    dt_text(18, y + 34, &dt_font_big, T->bad, DT_LEFT, "Couldn't tell");
     dt_text(18, y + 66, &dt_font_body, T->para, DT_LEFT, "Try a longer cable, or check both ends.");
   }
   y += h;

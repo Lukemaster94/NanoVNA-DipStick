@@ -37,7 +37,7 @@ typedef uint32_t dt_hz_t;
 typedef struct {
   const char *name;
   dt_color_t bg, panel, text, strong, muted, para, border, rule, accent, accent_text,
-             on_accent, good, warn, trace_color, band_fill, two_line;
+             on_accent, good, warn, trace_color, band_fill, two_line, bad;   // bad: errors (card missing, calibration wrong, nothing read)
 } dt_theme_t;
 
 #define DT_THEME_COUNT 5
@@ -170,6 +170,8 @@ typedef struct {
   uint8_t chart, chart_n, mk;  // chart type, samples, marker sample
 #ifdef DT_LITEVNA
   // Cable Fault (a chart of echo level against distance, ca[] in dB)
+  uint8_t note_kind;           // note: 0 plain, 1 done (yellow), 2 error (red)
+  uint8_t avg_n;               // Antenna Check: sweeps averaged (0: off)
   const char *exp_msg;         // Antenna Check, held: the hint or what TO SD did
   float flt_dmax, flt_res, flt_d1, flt_db1, flt_d2, flt_db2;   // metres: the far end of the chart, what it can tell apart, the two strongest echoes
   uint8_t flt_feet, flt_zoom, flt_peaks, flt_nocal;

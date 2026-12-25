@@ -219,6 +219,9 @@ static float measured[2][SWEEP_POINTS_MAX][2];
 // (dt_ui_draw) never analyse the previous range's data as the new one's.
 // set_sweep_frequency() and load_properties() always clear it, set_sweep_points() when the count changes.
 static bool dt_sweep_fresh;
+static uint8_t dt_avg_cnt;   // ... of how many sweeps
+static uint8_t dt_avg_block; // 1: no averaging on this screen (Tune, Cable Fault: they want a quick reaction)
+static uint8_t dt_avg_blk;   // dt_avg_block at the last sweep: a change starts the average over
 static uint8_t dt_avg_have;  // averaging (Settings): measured[] holds the running average of the sweeps since the last change; 0 = the next sweep starts it
 static uint32_t dt_avg_key;  // what that average was made under: calibration applied, PORT 2 on, port extension
 #ifdef DT_S21
@@ -408,6 +411,7 @@ static bool dt_scan_poll(void) {
 #define DT_SCAN_TAKEN(x, y) dt_scan_taken(x, y)
 
 // One sweep into measured[0]. Returns false if the jog or a touch cut it short.
+#include "dt_avg.h"
 static bool sweep(bool break_on_operation) {
   int n = sweep_points;
   bool apply = (cal_status & CALSTAT_APPLY) != 0;
@@ -434,14 +438,18 @@ static bool sweep(bool break_on_operation) {
                    | (ext_ps << 3)
 #endif
                    ;
-  if (avg_key != dt_avg_key) { dt_avg_key = avg_key; dt_avg_have = 0; }
-  const float avg_k = (apply && !
+  if (avg_key != dt_avg_key || dt_avg_block != dt_avg_blk) { dt_avg_key = avg_key; dt_avg_blk = dt_avg_block; dt_avg_have = 0; }
+  const unsigned avg_n = dt_avg_block ? 1u : DT_AVG_N;
+  if (!dt_avg_have) dt_avg_cnt = 0;
+  float avg_k = (apply && !
 #ifdef DT_S21
-                       sweep_s21_raw
+                 sweep_s21_raw
 #else
-                       0
+                 0
 #endif
-                       && dt_avg_have && DT_AVG_N > 1) ? 1.0f / (float)DT_AVG_N : 1.0f;   // 1: the reading replaces what was there
+                 ) ? dt_avg_weight(dt_avg_have, dt_avg_cnt, avg_n) : 1.0f;   // 1: the reading replaces what was there
+  float avg_acc = 0;
+  bool avg_restart = false;
   for (int i = 0; i < n; i++) {
     // A computer setting up the USB link must be answered within milliseconds, and a reading
     // takes longer than that: let it finish first (it gives up by itself after 1.5 s)
@@ -484,6 +492,7 @@ static bool sweep(bool break_on_operation) {
       if (ext_ps) dt_ext_rotate(d, f, ext_ps);
 #endif
     }
+    if (avg_k < 1.0f && dt_avg_jump(&avg_acc, i, d[0] - measured[0][i][0], d[1] - measured[0][i][1])) { avg_restart = true; avg_k = 1.0f; }   // the antenna changed: from here on the readings as they are, and the next sweep starts a new average
     measured[0][i][0] = avg_k < 1.0f ? measured[0][i][0] + (d[0] - measured[0][i][0]) * avg_k : d[0];   // a plain copy when not averaging: no old value can leak in
     measured[0][i][1] = avg_k < 1.0f ? measured[0][i][1] + (d[1] - measured[0][i][1]) * avg_k : d[1];
     if (break_on_operation) {
@@ -492,7 +501,8 @@ static bool sweep(bool break_on_operation) {
     } else if (dt_scan_poll()) return false;
   }
   dt_sweep_partial = 0;
-  dt_avg_have = apply;                                 // the next sweep averages into this one
+  dt_avg_have = apply && !avg_restart;                 // the next sweep averages into this one (not after a jump: it starts a new average)
+  if (dt_avg_cnt < 250) dt_avg_cnt++;
 #ifdef DT_S21
   if (s21 && !sweep_s21_raw) { dt_s21_last.f0 = frequency0; dt_s21_last.f1 = frequency1; dt_s21_last.n = (uint16_t)n; dt_s21_last.thru = et; dt_s21_last.have = 1; }
 #endif
@@ -975,8 +985,10 @@ void dipstick_poll(void) {
   if (lv_usb_busy()) return;
   if (shot_want) { shot_want = 0; shot_due(); }
   bool completed = false;
-  if (dt_hold) { lv_sleep_ms(15); input_poll(); }   // held: the last sweep stays on the screen, touch and jog still work
-  else completed = sweep(true);
+  // HOLD was pressed in the middle of a sweep: that sweep is finished first (a press cannot cut it now), so what stays on the
+  // screen is a whole one. The key itself took effect at once (RESUME shows, the line under the curve says "Holding...").
+  if (dt_hold && !dt_sweep_partial) { lv_sleep_ms(15); input_poll(); }   // held: the last sweep stays on the screen, touch and jog still work
+  else completed = sweep(!dt_hold);
   if (completed) dt_sweep_fresh = true;  // before dt_ui_input(), which may change what is swept
   input_poll();
   dt_ui_input();
