@@ -28,7 +28,7 @@ void ui_background(void) { sd_watch(); dipstick_poll(); }
 /* ---------- time ---------- */
 uint32_t lv_ms(void) { service(); return ms_ticks; }
 uint32_t lv_cycles(void) { return DWT_CYCCNT; }
-uint32_t lv_cycles_per_us(void) { return 48; }   /* the core runs at 48 MHz (aether/main.c) */
+uint32_t lv_cycles_per_us(void) { return core_hz / 1000000u; }   /* 48 or 96 (aether/main.c) */
 void lv_sleep_ms(uint32_t ms)
 {
     uint32_t t0 = lv_ms();

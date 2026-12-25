@@ -81,7 +81,7 @@ void *memset(void *d, int c, unsigned n) { uint8_t *p = d; while (n--) *p++ = c;
 void *memcpy(void *d, const void *s, unsigned n) { uint8_t *p = d; const uint8_t *q = s; while (n--) *p++ = *q++; return d; }
 
 /* ---- clocks ---- */
-static uint32_t core_hz = 48000000;
+uint32_t core_hz = 48000000;   /* 96000000 once the TCXO PLL runs (clock_use_tcxo) */
 void delay_cycles(uint32_t n) { uint32_t t0 = DWT_CYCCNT; while (DWT_CYCCNT - t0 < n) ; }
 void delay_us(uint32_t us)
 {
@@ -119,12 +119,16 @@ int clock_use_tcxo(void)
     for (uint32_t t = 0; !(CRM_CTRL & (1u << 17)); t++) { if (t > 2000000) { CRM_CTRL &= ~(1u << 16); return 0; } wdt_feed(); }
     CRM_CTRL &= ~(1u << 24);
     while (CRM_CTRL & (1u << 25)) ;
-    uint32_t cfg = CRM_CFG & ~((3u << 29) | (0xFu << 18) | (1u << 17) | (1u << 16) | (1u << 31));
-    CRM_CFG = cfg | (1u << 16);
+    /* 96 MHz = TCXO x4 (inside the 240 MHz limit, below the 108 MHz where Artery asks for a stepped switch).
+     * Every clock that hangs on it is set before the switch: PLLRANGE for > 72 MHz, ADC at PCLK/4 = 24 MHz
+     * (limit 28; it stays exactly the TCXO / 1, so the IF stays coherent), USB at PLL/2 = 48 MHz. */
+    uint32_t cfg = CRM_CFG & ~((3u << 29) | (0xFu << 18) | (1u << 17) | (1u << 16) | (1u << 31) | (1u << 28) | (3u << 14) | (1u << 27) | (3u << 22));
+    CRM_CFG = cfg | (1u << 16) | (2u << 18) | (1u << 31) | (1u << 14) | (3u << 22);
     CRM_CTRL |= 1u << 24;
     for (uint32_t t = 0; !(CRM_CTRL & (1u << 25)); t++) { if (t > 2000000) { CRM_CTRL &= ~(1u << 24); return 0; } wdt_feed(); }
     CRM_CFG = (CRM_CFG & ~3u) | 2u;
     while (((CRM_CFG >> 2) & 3) != 2) ;
+    core_hz = 96000000;
     return 1;
 }
 

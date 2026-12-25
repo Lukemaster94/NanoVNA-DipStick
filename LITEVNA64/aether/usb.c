@@ -202,7 +202,7 @@ static uint8_t usb_on_pll;
 static void usb_clock_select(void)
 {
     if (clock_on_tcxo()) {
-        CRM_CFG = (CRM_CFG & ~((1u << 27) | (3u << 22))) | (1u << 22);
+        CRM_CFG = (CRM_CFG & ~((1u << 27) | (3u << 22))) | (core_hz == 48000000u ? 1u << 22 : 3u << 22);   /* PLL/1 at 48 MHz, PLL/2 at 96 MHz */
         CRM_MISC3 &= ~(1u << 8);
         ACC_CTRL1 = 0;
         usb_on_pll = 1;
@@ -357,7 +357,7 @@ void usb_poll(void)
     usb_poll_once();
     if (!ep0_seen) return;
     uint32_t start = DWT_CYCCNT, last = start;
-    while (DWT_CYCCNT - last < 3u * 48000u && DWT_CYCCNT - start < 30u * 48000u) {
+    while (DWT_CYCCNT - last < 3u * (core_hz / 1000u) && DWT_CYCCNT - start < 30u * (core_hz / 1000u)) {
         ep0_seen = 0;
         usb_poll_once();
         if (ep0_seen) last = DWT_CYCCNT;

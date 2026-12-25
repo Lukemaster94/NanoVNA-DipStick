@@ -70,7 +70,7 @@ void dft3(const uint16_t *buf, int settle, cpx out[4]);
 extern uint16_t adc_buf[];
 extern uint8_t capture_s11_only;          /* skip the S21 segment: 2 of 3 IF segments, S21 left at 0 (one-port users) */
 extern uint32_t capture_cycles, capture_seq, capture_retries;   /* of the last capture, first to last sample; recaptures */
-#define ADC_PERIOD 82u                   /* core cycles per conversion */
+#define ADC_PERIOD (core_hz / 24000000u * 41u)   /* core cycles per conversion: 82 at 48 MHz, 164 at 96 MHz (ADC at 24 MHz / 41) */
 /* The capture's timing revision: raw phases differ between revisions, so a
  * calibration made under another one is refused. 1: stages 21-23 (a
  * conversion lost at each segment boundary); 2: stage 24 on (none). */

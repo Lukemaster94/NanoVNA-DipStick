@@ -23,13 +23,16 @@ extern const uint8_t x5x7_bits[];
 
 /* ---------- SPI1 (PB3 SCK, PB4 MISO, PB5 MOSI; remapped) ---------- */
 uint8_t spi_ready;
+/* SPI1 hangs on the core clock: at 96 MHz every divider code is one higher than at 48 MHz, which gives
+ * back the same speeds as before (commands and SD 12 MHz, touch and SD start 375 kHz). */
+static inline unsigned spi_ofs(void) { return core_hz > 48000000u; }
 void spi_init(void)
 {
     pin_cfg(P_LCD_SCK, 0xB); pin_cfg(P_LCD_MOSI, 0xB);   /* alternate function push-pull */
     pin_input(P_TOUCH_MISO, 1);
     SPI_CTRL1 = 0;
     SPI_CTRL2 = 0;
-    SPI_CTRL1 = (1u << 9) | (1u << 8) | (1u << 2) | (1u << 3);   /* SSM, SSI, master, /4 = 12 MHz */
+    SPI_CTRL1 = (1u << 9) | (1u << 8) | (1u << 2) | ((1u + spi_ofs()) << 3);   /* SSM, SSI, master, 12 MHz */
     SPI_CTRL1 |= 1u << 6;
     spi_ready = 1;
 }
@@ -39,12 +42,14 @@ void spi_speed(int slow)
 {
     spi_idle();
     SPI_CTRL1 &= ~(1u << 6);
-    SPI_CTRL1 = (SPI_CTRL1 & ~(7u << 3)) | ((slow ? 6u : 1u) << 3);   /* /128 (375 kHz) or /4 */
+    SPI_CTRL1 = (SPI_CTRL1 & ~(7u << 3)) | ((slow ? 6u + spi_ofs() : 1u + spi_ofs()) << 3);   /* /128 (375 kHz) or /4 (12 MHz), at 48 MHz core */
     SPI_CTRL1 |= 1u << 6;
 }
 /* The pixels go out at /2 = 24 MHz (the panel took it on the LiteVNA 64 tested), everything else (commands, touch, SD card)
  * at the speed it had: the stream starts with lcd_window() and ends in lcd_end(). */
 uint8_t lcd_spi_fast = 1;
+/* Pixel clock = core / 2 (48 MHz at 96 MHz core); the stock firmware uses 60 MHz. `perf spi4` (test build) halves it. */
+uint8_t lcd_pix_div;
 static void spi_div(unsigned br)
 {
     SPI_CTRL1 &= ~(1u << 6);
@@ -124,11 +129,11 @@ static void lcd_window(int x0, int y0, int x1, int y1)
     pin_set(P_LCD_CS, 0); pin_set(P_LCD_DC, 0);
     spi_tx(0x2C); spi_idle();
     pin_set(P_LCD_DC, 1);                            /* pixels follow; CS stays low */
-    if (lcd_spi_fast) { spi_idle(); spi_div(0); }
+    if (lcd_spi_fast) { spi_idle(); spi_div(lcd_pix_div); }
 }
 static void lcd_end(void)
 {
-    if (!mute) { spi_idle(); if (lcd_spi_fast) spi_div(1); pin_set(P_LCD_CS, 1); }
+    if (!mute) { spi_idle(); if (lcd_spi_fast) spi_div(1u + spi_ofs()); pin_set(P_LCD_CS, 1); }
     if (cap) { cap_flush(); cap_k = 0; if (!sink_win) con_puts("\r\nE\r\n"); }
 }
 static void lcd_push(const uint16_t *px, int n)

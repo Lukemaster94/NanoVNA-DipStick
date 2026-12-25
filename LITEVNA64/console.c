@@ -33,16 +33,17 @@ void console_line(char *line)
     }
 #ifdef DT_PERF
     else if (streq(line, "perf")) {                  // timing of the last screen draws (test build)
-        extern uint8_t dt_gfx_skip_on; extern uint8_t lcd_spi_fast; extern uint8_t lcd_pix16;
+        extern uint8_t dt_gfx_skip_on; extern uint8_t lcd_pix_div; extern uint8_t lcd_pix16;
         extern int dipstick_perf_get(int, uint32_t *);
         if (streq(args, "off")) { dt_gfx_skip_on = 0; con_puts("every band is sent\r\n"); return; }
         if (streq(args, "on")) { dt_gfx_skip_on = 1; con_puts("only changed bands are sent\r\n"); return; }
-        if (streq(args, "spi2")) { lcd_spi_fast = 1; con_puts("panel at 24 MHz\r\n"); return; }
+        if (streq(args, "spi2")) { lcd_pix_div = 0; con_puts("panel at core/2 (48 MHz)\r\n"); return; }
         if (streq(args, "pix8")) { lcd_pix16 = 0; con_puts("pixels as 8-bit frames\r\n"); return; }
         if (streq(args, "pix16")) { lcd_pix16 = 1; con_puts("pixels as 16-bit frames\r\n"); return; }
-        if (streq(args, "spi4")) { lcd_spi_fast = 0; con_puts("panel at 12 MHz\r\n"); return; }
+        if (streq(args, "spi4")) { lcd_pix_div = 1; con_puts("panel at core/4 (24 MHz)\r\n"); return; }
+        if (streq(args, "spi8")) { lcd_pix_div = 2; con_puts("panel at core/8 (12 MHz)\r\n"); return; }
         con_puts(dt_gfx_skip_on ? "only changed bands are sent; " : "every band is sent; ");
-        con_puts(lcd_spi_fast ? "panel 24 MHz, " : "panel 12 MHz, "); con_puts(lcd_pix16 ? "16-bit frames\r\n" : "8-bit frames\r\n");
+        con_puts(lcd_pix_div == 0 ? "panel 48 MHz, " : lcd_pix_div == 1 ? "panel 24 MHz, " : "panel 12 MHz, "); con_puts(lcd_pix16 ? "16-bit frames\r\n" : "8-bit frames\r\n");
         con_puts("view  build_us  total_us  spi_us  sent  skipped   (newest first)\r\n");
         uint32_t v[6];
         for (int i = 0; dipstick_perf_get(i, v); i++) {

@@ -67,9 +67,9 @@ static void table_init(void)
 }
 
 /* ---------- MS5351M on I2C2 pins (bit-banged, open drain) ---------- */
-#define I2C_HALF() delay_cycles(60)                /* ~400 kHz at 48 MHz */
+#define I2C_HALF() delay_cycles(core_hz / 800000u)  /* ~400 kHz (60 cycles at 48 MHz) */
 static void od(uint8_t pp, int high) { pin_set(pp, high); }
-static void scl_high(void) { od(P_I2C_SCL, 1); for (int t = 0; t < 1000 && !pin_read(P_I2C_SCL); t++) delay_cycles(48); }
+static void scl_high(void) { od(P_I2C_SCL, 1); for (int t = 0; t < 1000 && !pin_read(P_I2C_SCL); t++) delay_cycles(core_hz / 1000000u); }
 static void i2c_start(void) { od(P_I2C_SDA, 1); scl_high(); I2C_HALF(); od(P_I2C_SDA, 0); I2C_HALF(); od(P_I2C_SCL, 0); I2C_HALF(); }
 static void i2c_stop(void)  { od(P_I2C_SDA, 0); I2C_HALF(); scl_high(); I2C_HALF(); od(P_I2C_SDA, 1); I2C_HALF(); }
 static int i2c_bit(int b) { od(P_I2C_SDA, b); I2C_HALF(); scl_high(); I2C_HALF(); int r = pin_read(P_I2C_SDA); od(P_I2C_SCL, 0); I2C_HALF(); return r; }
@@ -145,10 +145,10 @@ void mx_write(uint8_t le, uint32_t w)
 {
     pin_set(le, 0); pin_set(P_SYN_CLK, 0);
     for (int i = 31; i >= 0; i--) {
-        pin_set(P_SYN_DATA, w >> i & 1); delay_cycles(4);
-        pin_set(P_SYN_CLK, 1); delay_cycles(4); pin_set(P_SYN_CLK, 0);
+        pin_set(P_SYN_DATA, w >> i & 1); delay_cycles(core_hz / 12000000u);
+        pin_set(P_SYN_CLK, 1); delay_cycles(core_hz / 12000000u); pin_set(P_SYN_CLK, 0);
     }
-    delay_cycles(4); pin_set(le, 1); delay_cycles(4); pin_set(le, 0);
+    delay_cycles(core_hz / 12000000u); pin_set(le, 1); delay_cycles(core_hz / 12000000u); pin_set(le, 0);
 }
 #define MX_M 4000u
 static uint32_t mx_r4(uint32_t diva, int on)

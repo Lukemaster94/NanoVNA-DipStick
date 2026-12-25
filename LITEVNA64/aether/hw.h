@@ -20,6 +20,7 @@
 #define DEMCR       REG(0xE000EDFC)
 #define DWT_CTRL    REG(0xE0001000)
 #define DWT_CYCCNT  REG(0xE0001004)
+extern uint32_t core_hz;                  /* 48 MHz on the HICK, 96 MHz on the TCXO PLL */
 
 /* AT32F403A */
 #define CRM         0x40021000
