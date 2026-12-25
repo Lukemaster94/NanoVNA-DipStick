@@ -1222,7 +1222,7 @@ static float dt_fault_vf(void) {
   return dt_vf_on() ? dt_vf_hh() / 100.0f : dt_coax[ci].vf;
 }
 // db[0..n-1]: echo level in dB (0 = everything comes back) at n distances from 0 to dmax metres. False if the sweep is no use.
-static bool dt_fault_calc(float *db, int n, float dmax, float vf) {
+static bool dt_fault_calc(float *db, int n, float dmin, float dmax, float vf) {
   int N = sweep_points;
   if (N < 8 || frequency1 <= frequency0) return false;
   uint64_t span = frequency1 - frequency0;
@@ -1230,11 +1230,14 @@ static bool dt_fault_calc(float *db, int n, float dmax, float vf) {
   uint32_t th = (uint32_t)(4294967296.0 / (double)(N - 1) + 0.5);       // the window's own phase step
   { uint32_t ph = 0; for (int k = 0; k < N; k++, ph += th) { float s, c; dt_sincos32(ph, &s, &c); W += 0.5f - 0.5f * c; } }
   for (int j = 0; j < n; j++) {
-    float d = dmax * (float)j / (float)(n - 1);
+    float d = dmin + (dmax - dmin) * (float)j / (float)(n - 1);
+    bool neg = d < 0;                                                   // a little before the port: the plane of the calibration is a bit behind the open
+    if (neg) d = -d;
     uint64_t ps = (uint64_t)(d / (vf * DT_C_MPS) * 1e12f + 0.5f);       // one way, in ps
     uint64_t t0 = ((uint64_t)frequency0 * 2u * ps) % 1000000000000ULL;   // turns x 1e12 at the first point, and per step
     uint64_t ts = (span * 2u * ps / (uint64_t)(N - 1)) % 1000000000000ULL;
     uint32_t ph = (uint32_t)((double)t0 * (4294967296.0 / 1e12) + 0.5), st = (uint32_t)((double)ts * (4294967296.0 / 1e12) + 0.5);
+    if (neg) { ph = 0u - ph; st = 0u - st; }
     uint32_t wp = 0;
     float re = 0, im = 0;
     for (int k = 0; k < N; k++, ph += st, wp += th) {
@@ -1889,7 +1892,7 @@ static void dt_build_model(void) {
         M.flt_dmax = U.fault_zoom ? full / 4 : full;
         M.flt_res = vf * DT_C_MPS / (2.0f * (float)(frequency1 - frequency0)) * 2.0f;   // x2: the window widens each echo
         int n = DT_CHART_MAX;
-        if (dt_fault_calc(M.ca, n, M.flt_dmax, vf)) {
+        if (dt_fault_calc(M.ca, n, 0.0f, M.flt_dmax, vf)) {
           M.chart_n = n;
           if (U.mk >= n) U.mk = n - 1;
           M.mk = U.mk;
@@ -1899,19 +1902,19 @@ static void dt_build_model(void) {
           float cd[3], cl[3]; int nc = 0, near = 0;
           int k = (int)(M.flt_res / (M.flt_dmax / (float)(n - 1))) + 2, top = 0;
           for (int i = 1; i < n; i++) if (M.ca[i] > M.ca[top]) top = i;
-          if (top <= 2 * k) {
+          if (top <= 2 * k || top >= n - 1 - 2 * k) {   // (the scale repeats: a hair before the port shows at its far end)
             float fb[DT_CHART_MAX];
-            if (dt_fault_calc(fb, n, 4.0f * M.flt_res, vf)) {
+            if (dt_fault_calc(fb, n, -2.0f * M.flt_res, 2.0f * M.flt_res, vf)) {
               int ft = 0;
               for (int i = 1; i < n; i++) if (fb[i] > fb[ft]) ft = i;
-              float fd = 4.0f * M.flt_res * (float)ft / (float)(n - 1);
+              float fd = -2.0f * M.flt_res + 4.0f * M.flt_res * (float)ft / (float)(n - 1);
               if (fb[ft] > -20.0f) {
-                if (fd < M.flt_res) near = 1;
+                if (fabsf(fd) < M.flt_res) near = 1;
                 cd[nc] = fd; cl[nc] = fb[ft]; nc++;
               }
             }
           }
-          for (int i = 2 * k; i < n - 1 && nc < 3; i++) {
+          for (int i = 2 * k; i < n - 1 - 2 * k && nc < 3; i++) {
             if (M.ca[i] < -40.0f || M.ca[i] < M.ca[i - 1] || M.ca[i] < M.ca[i + 1]) continue;
             float d = M.flt_dmax * (float)i / (float)(n - 1);
             if (nc && fabsf(d - cd[nc - 1]) < 2.0f * M.flt_res) { if (M.ca[i] > cl[nc - 1]) { cd[nc - 1] = d; cl[nc - 1] = M.ca[i]; } continue; }
@@ -1920,9 +1923,13 @@ static void dt_build_model(void) {
           for (int a = 0; a < nc; a++) for (int c = a + 1; c < nc; c++) if (cl[c] > cl[a]) { float t = cl[a]; cl[a] = cl[c]; cl[c] = t; t = cd[a]; cd[a] = cd[c]; cd[c] = t; }
           if (nc > 0) { M.flt_d1 = cd[0]; M.flt_db1 = cl[0]; M.flt_peaks = 1; }
           if (nc > 1) { M.flt_d2 = cd[1]; M.flt_db2 = cl[1]; M.flt_peaks = 2; }
-          if (nc > 0 && near && cd[0] < M.flt_res) M.flt_peaks = 3;   // the strongest echo is closer than this range can tell from the port
+          if (nc > 0 && near && fabsf(cd[0]) < M.flt_res) M.flt_peaks = 3;   // the strongest echo is closer than this range can tell from the port
+          if (!nc) {                                     // no echo: only a small reflection overall is "a clean line"
+            float pw = 0; for (int i = 0; i < sweep_points; i++) pw += measured[0][i][0] * measured[0][i][0] + measured[0][i][1] * measured[0][i][1];
+            if (pw > 0.1f * (float)sweep_points) M.flt_peaks = 4;
+          }
           if (!U.mk_set) {                               // until moved, the marker sits on the strongest echo (none: at the start)
-            int mb = nc ? (int)(cd[0] / M.flt_dmax * (float)(n - 1) + 0.5f) : 0;
+            int mb = nc && cd[0] > 0 ? (int)(cd[0] / M.flt_dmax * (float)(n - 1) + 0.5f) : 0;
             U.mk = (uint8_t)(mb < n ? mb : n - 1); M.mk = U.mk;
           }
         }

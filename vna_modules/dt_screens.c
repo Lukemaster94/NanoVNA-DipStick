@@ -1812,11 +1812,12 @@ static void build_fault(const dt_model_t *m) {
   }
   bool ok = m->chart_n >= 2;
   if (ok) {
-    if (!m->flt_peaks) {                                          // nothing to read: no big numbers, no made-up distance
+    if (!m->flt_peaks || m->flt_peaks == 4) {                     // nothing to read: no big numbers, no made-up distance
       dt_text(18, y + 22, &dt_font_title, T->muted, DT_LEFT, "---");
       dt_text(DT_W - 14, y + 6, &dt_font_small, T->muted, DT_RIGHT, "BELOW FULL");
       dt_text(DT_W - 14, y + 22, &dt_font_title, T->muted, DT_RIGHT, "---");
-      dt_text(18, y + 62, &dt_font_body, T->good, DT_LEFT, "No echo found: a clean line");
+      if (m->flt_peaks == 4) dt_text(18, y + 62, &dt_font_body, T->warn, DT_LEFT, "Strong reflection, no clear echo");
+      else dt_text(18, y + 62, &dt_font_body, T->good, DT_LEFT, "No echo found: a clean line");
     } else {
       if (m->flt_peaks == 3) fault_dist(b1, m->flt_res, m->flt_feet);
       else fault_dist(b1, m->flt_dmax * m->mk / (float)(m->chart_n - 1), m->flt_feet);
@@ -1854,7 +1855,7 @@ static void build_fault(const dt_model_t *m) {
       dt_pts[2 * i] = chart_x(m, i); dt_pts[2 * i + 1] = DT_CHART_PY + (int)(-v * (DT_CHART_PH - 1) / 60.0f);
     }
     dt_polyline(dt_pts, m->chart_n, 2, T->trace_color);
-    if (m->flt_peaks) dt_vline(chart_x(m, m->mk), DT_CHART_PY, DT_CHART_PH, 1, T->strong);
+    if (m->flt_peaks && m->flt_peaks != 4) dt_vline(chart_x(m, m->mk), DT_CHART_PY, DT_CHART_PH, 1, T->strong);
   }
   dt_text(DT_CHART_PX, DT_CHART_PY + DT_CHART_PH + 4, &dt_font_small, T->muted, DT_LEFT, "0");
   fault_dist(b, m->flt_dmax, m->flt_feet);
