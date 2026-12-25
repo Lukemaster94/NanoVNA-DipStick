@@ -89,6 +89,11 @@ static char *cat(char *p, const char *s) { while (*s) *p++ = *s++; *p = 0; retur
 #else
 #define DT_GHZ(hz) ((hz) >= 1000000000)
 #endif
+#ifdef DT_LITEVNA
+#define DT_EDGES_LABEL "SWR AT EDGES"     // the two numbers are SWR values, not frequencies
+#else
+#define DT_EDGES_LABEL "BAND EDGES"
+#endif
 char *dt_fmt_freq(char *p, dt_hz_t hz) {
 #ifdef DT_FREQ64
   if (DT_GHZ(hz)) { p = dt_fmt_fixed(p, hz / 1e9f, 3); return cat(p, " GHz"); }   // 1.296 GHz, 5.800 GHz
@@ -775,8 +780,8 @@ static void build_check(const dt_model_t *m) {
     char *p = m->swr_edge_lo < 9.995f ? dt_fmt_fixed(b1, m->swr_edge_lo, 2) : cat(b1, "HI");
     p = cat(p, "  " MDOT "  ");
     if (m->swr_edge_hi < 9.995f) dt_fmt_fixed(p, m->swr_edge_hi, 2); else cat(p, "HI");
-    row(y, rh, "BAND EDGES", dt_strdup(b1), T->text);
-  } else row(y, rh, "BAND EDGES", "-", T->text);
+    row(y, rh, DT_EDGES_LABEL, dt_strdup(b1), T->text);
+  } else row(y, rh, DT_EDGES_LABEL, "-", T->text);
   y += rh;
 #endif
   dt_fmt_freq(b2, m->target);
