@@ -668,8 +668,14 @@ static void build_check(const dt_model_t *m) {
       dt_text(DT_W - 14 - dt_text_width(&dt_font_small, vd) - 8, y + 58, &dt_font_small, T->muted, DT_RIGHT, dt_strdup(b2));
     } else
 #endif
+#ifdef DT_LITEVNA
+    // In words for someone who does not know what 2 : 1 means; the number is the big one above
+    dt_text(DT_W - 14, y + 56, &dt_font_small, T->muted, DT_RIGHT, DT_ROUGH(m) ? "rough reading" : m->ref_label ? m->ref_label :
+            ts <= 1.5f ? "excellent match" : ts <= 2.0f ? "fine for most radios" : ts <= 3.0f ? "radio may cut power" : "poor: check antenna");
+#else
     dt_text(DT_W - 14, y + 56, &dt_font_small, T->muted, DT_RIGHT, DT_ROUGH(m) ? "rough reading" : m->ref_label ? m->ref_label :
             ts <= 1.5f ? "under 1.5 : 1" : ts <= 2.0f ? "under 2 : 1" : "over 2 : 1");
+#endif
     if (m->stars && !(m->flags & DTM_FLAT)) rating(DT_W - 14, y + 75, 14, m->stars);
   }
   y += h;
