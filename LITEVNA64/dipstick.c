@@ -141,6 +141,7 @@ typedef struct { uint8_t flags; float delay; float loss_lo, loss_hi; freq_t f_lo
 #define DT_CABLE_LOADED  0x04
 #define DT_CABLE_ALIAS   0x08
 #define DT_CFG_FLAGS_RAW  config._reserved[1]
+#define DT_AVG_N  ((config._reserved[3] & 0xF0) == 0xA0 ? 1u << (config._reserved[3] & 3) : 1u)   // Settings > Averaging: 1 (off), 2, 4 or 8; anything else in the byte is an old firmware's
 #define DT_FLAG_Z75       0x10
 #define DT_CAL_IMPORTED 0xD1
 #define DT_CAL_FROM_SD  0xD2
@@ -218,6 +219,11 @@ static float measured[2][SWEEP_POINTS_MAX][2];
 // (dt_ui_draw) never analyse the previous range's data as the new one's.
 // set_sweep_frequency() and load_properties() always clear it, set_sweep_points() when the count changes.
 static bool dt_sweep_fresh;
+static uint8_t dt_avg_have;  // averaging (Settings): measured[] holds the running average of the sweeps since the last change; 0 = the next sweep starts it
+static uint32_t dt_avg_key;  // what that average was made under: calibration applied, PORT 2 on, port extension
+#ifdef DT_S21
+static struct { freq_t f0, f1; uint16_t n; uint8_t have, thru; } dt_s21_last;   // the last complete PORT 2 sweep: its grid, and whether the THRU step corrected it (Export)
+#endif
 static uint8_t dt_hold;     // HOLD (dt_ui.c): no new sweeps, the screen keeps the last; anything that changes what is swept ends it
 static struct { bool enabled; int type; } trace[TRACES_MAX];
 static int ui_mode = UI_NORMAL;
@@ -274,7 +280,7 @@ static int load_properties(int id) {
   if (!p) return -1;
   current_props = *p;
   dt_sweep_fresh = false;
-  dt_hold = 0;
+  dt_hold = 0; dt_avg_have = 0;
   return 0;
 }
 static int dt_import_old_cal(void) { return 0; }    // nothing from another firmware to bring in
@@ -307,14 +313,14 @@ static freq_t get_sweep_frequency(int t) {
 static void set_sweep_points(int n) {
   if (n < SWEEP_POINTS_MIN) n = SWEEP_POINTS_MIN;
   if (n > SWEEP_POINTS_MAX) n = SWEEP_POINTS_MAX;
-  if (n != sweep_points) { dt_sweep_fresh = false; dt_hold = 0; }
+  if (n != sweep_points) { dt_sweep_fresh = false; dt_hold = 0; dt_avg_have = 0; }
   sweep_points = (uint16_t)n;
 }
 static void set_sweep_frequency(int t, freq_t f) {
   if (f < FREQUENCY_MIN) f = FREQUENCY_MIN;
   if (f > FREQUENCY_MAX) f = FREQUENCY_MAX;
   dt_sweep_fresh = false;
-  dt_hold = 0;
+  dt_hold = 0; dt_avg_have = 0;
   if (t == ST_CW) { frequency0 = frequency1 = f; return; }
   if (t == ST_START) { frequency0 = f; if (frequency1 < f) frequency1 = f; }
   else { frequency1 = f; if (frequency0 > f) frequency0 = f; }
@@ -415,6 +421,25 @@ static bool sweep(bool break_on_operation) {
   float last21[2] = {0, 0};
 #endif
   lv_sweep_begin();
+  // Averaging (Settings): a running average in measured[] itself, new = old + (reading - old) / N. It starts over
+  // when what is swept changes (those places clear dt_avg_have), or the calibration is applied or not, PORT 2 or
+  // the port extension changes, and it is never used while calibrating (APPLY is off then)
+  uint32_t avg_key = (apply ? 1u : 0u)
+#ifdef DT_S21
+                   | (s21 ? 2u : 0u) | (sweep_s21_raw ? 4u : 0u)
+#endif
+#ifdef DT_PORT_EXT
+                   | (ext_ps << 3)
+#endif
+                   ;
+  if (avg_key != dt_avg_key) { dt_avg_key = avg_key; dt_avg_have = 0; }
+  const float avg_k = (apply && !
+#ifdef DT_S21
+                       sweep_s21_raw
+#else
+                       0
+#endif
+                       && dt_avg_have && DT_AVG_N > 1) ? 1.0f / (float)DT_AVG_N : 1.0f;   // 1: the reading replaces what was there
   for (int i = 0; i < n; i++) {
     // A computer setting up the USB link must be answered within milliseconds, and a reading
     // takes longer than that: let it finish first (it gives up by itself after 1.5 s)
@@ -437,7 +462,8 @@ static bool sweep(bool break_on_operation) {
         float re = th[0] * e[0] - th[1] * e[1];
         th[1] = th[0] * e[1] + th[1] * e[0]; th[0] = re;
       }
-      measured[1][i][0] = th[0]; measured[1][i][1] = th[1];
+      measured[1][i][0] = avg_k < 1.0f ? measured[1][i][0] + (th[0] - measured[1][i][0]) * avg_k : th[0];
+      measured[1][i][1] = avg_k < 1.0f ? measured[1][i][1] + (th[1] - measured[1][i][1]) * avg_k : th[1];
     } else
 #endif
     {
@@ -456,12 +482,17 @@ static bool sweep(bool break_on_operation) {
       if (ext_ps) dt_ext_rotate(d, f, ext_ps);
 #endif
     }
-    measured[0][i][0] = d[0]; measured[0][i][1] = d[1];
+    measured[0][i][0] = avg_k < 1.0f ? measured[0][i][0] + (d[0] - measured[0][i][0]) * avg_k : d[0];   // a plain copy when not averaging: no old value can leak in
+    measured[0][i][1] = avg_k < 1.0f ? measured[0][i][1] + (d[1] - measured[0][i][1]) * avg_k : d[1];
     if (break_on_operation) {
       input_poll();
       if (operation_requested) return false;
     } else if (dt_scan_poll()) return false;
   }
+  dt_avg_have = apply;                                 // the next sweep averages into this one
+#ifdef DT_S21
+  if (s21 && !sweep_s21_raw) { dt_s21_last.f0 = frequency0; dt_s21_last.f1 = frequency1; dt_s21_last.n = (uint16_t)n; dt_s21_last.thru = et; dt_s21_last.have = 1; }
+#endif
   return true;
 }
 static void dt_sweep_now(freq_t lo, freq_t hi, uint16_t points) {

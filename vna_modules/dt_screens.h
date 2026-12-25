@@ -79,7 +79,7 @@ enum { DT_CHART_SWR = 0, DT_CHART_SMITH, DT_CHART_RX, DT_CHART_COUNT,
 #define DTM_VALID      0x80
 
 #ifdef DT_PORT_EXT
-#define DT_LIST_MAX   13     // LiteVNA 64: Settings has the port extension row too
+#define DT_LIST_MAX   14     // LiteVNA 64: Settings has the port extension, Export and Averaging rows too
 #else
 #define DT_LIST_MAX   12
 #endif
@@ -167,6 +167,10 @@ typedef struct {
   float tune_best;             // lowest SWR seen at this frequency, 0 = none
   // charts (also use f0, f1, band_lo, band_hi; marker values in swr, r, x)
   uint8_t chart, chart_n, mk;  // chart type, samples, marker sample
+#ifdef DT_LITEVNA
+  uint8_t mkb_on, mkb;         // the second marker B: set, and its sample
+  dt_hz_t mkb_f; float mkb_swr;
+#endif
   dt_hz_t mk_f;                // marker frequency
   float ca[DT_CHART_MAX];      // SWR / gamma real / R
   float cb[DT_CHART_MAX];      // -    / gamma imag / X

@@ -176,9 +176,9 @@ enum { S_THEME, S_JOG, S_TOUCH, S_REF, S_ITU, S_ABOUT, S_COUNT, S_BRIGHT = S_COU
 // Cal sets (DT_CAL_SETS, defined at the top): one row for the SD card's calibration sets and the
 // old backup in place of the two rows Back up to SD / Restore from SD.
 #ifdef DT_PORT_EXT
-enum { S_THEME, S_BRIGHT, S_SCREEN, S_JOG, S_TOUCH, S_REF, S_ITU, S_EXT, S_SETS, S_EXPORT, S_DFU, S_ABOUT, S_COUNT, S_GEN = S_COUNT };
+enum { S_THEME, S_BRIGHT, S_SCREEN, S_JOG, S_TOUCH, S_REF, S_ITU, S_AVG, S_EXT, S_SETS, S_EXPORT, S_DFU, S_ABOUT, S_COUNT, S_GEN = S_COUNT };
 #else
-enum { S_THEME, S_BRIGHT, S_SCREEN, S_JOG, S_TOUCH, S_REF, S_ITU, S_SETS, S_EXPORT, S_DFU, S_ABOUT, S_COUNT, S_GEN = S_COUNT };
+enum { S_THEME, S_BRIGHT, S_SCREEN, S_JOG, S_TOUCH, S_REF, S_ITU, S_AVG, S_SETS, S_EXPORT, S_DFU, S_ABOUT, S_COUNT, S_GEN = S_COUNT };
 #endif
 #elif defined(DT_V2)
 // V2_2: no dimmable backlight, no SD card, no H4 generator chip: those entries
@@ -328,6 +328,7 @@ static struct {
 #endif
   uint8_t band_save;                   // band changed with the arrows, not saved yet
   uint8_t chart, mk, mk_set;           // chart type, marker sample, marker placed by the user
+  uint8_t mkb, mkb_on;                 // LiteVNA 64: the second marker B (SWR, Smith, R + jX charts): its sample, and whether it is set
   uint8_t chart_adv;                   // the chart was opened from Advanced: back returns there, not to the main menu
   uint8_t help_from, help_sel;         // the screen a help page was opened from
   uint8_t dfu_armed;
@@ -539,6 +540,7 @@ static void dt_go(uint8_t view, uint8_t sel) {
 #endif
 #ifdef DT_LITEVNA
   dt_hold = 0;                                     // HOLD ends with the screen
+  if (view != V_CHART) U.mkb_on = 0;               // and marker B with the chart
 #endif
   U.vf_edit = 0;
   U.about_taps = 0;
@@ -1633,6 +1635,8 @@ static void dt_build_model(void) {
 #endif
 #ifdef DT_CAL_SETS
     M.items[S_SETS].label = "Cal sets on SD";       M.items[S_SETS].value = "save, load";
+    { static const char *const avn[4] = {"off", "2 sweeps", "4 sweeps", "8 sweeps"};
+      M.items[S_AVG].label = "Averaging";             M.items[S_AVG].value = avn[DT_AVG_N == 8 ? 3 : DT_AVG_N == 4 ? 2 : DT_AVG_N == 2 ? 1 : 0]; }
     M.items[S_EXPORT].label = "Export sweep to SD"; M.items[S_EXPORT].value = U.sel == S_EXPORT && U.sd_msg ? U.sd_msg : "s1p + csv";
 #else
     M.items[S_BACKUP].label = "Back up to SD";       M.items[S_BACKUP].value = U.sel == S_BACKUP && U.sd_msg ? U.sd_msg : "calibrations";
@@ -1662,8 +1666,10 @@ static void dt_build_model(void) {
 #endif
     M.note =
 #ifdef DT_CAL_SETS
-             U.sel == S_EXPORT
-           ? "CHANGE saves the sweep on the screen to the card (DIPSTICK folder) as a Touchstone .S1P file for antenna programs and as a .CSV for a spreadsheet."
+             U.sel == S_AVG
+           ? "Smooths the live reading by averaging the last sweeps. Steadier, but slower to follow when you move the antenna. Not used while calibrating."
+           : U.sel == S_EXPORT
+           ? "CHANGE saves the last sweep to the card (DIPSTICK folder): a Touchstone .S1P file for antenna programs and a .CSV for a spreadsheet, and after Loss / Gain a CSV of S21 in dB."
            : U.sel == S_SETS
            ? "Keep several sets of calibrations on the SD card, for example the unit alone and with cables. Loading one replaces the calibrations in the unit."
 #else
@@ -1846,6 +1852,13 @@ static void dt_build_model(void) {
       dt_point(k, &gr, &gi, &M.r, &M.x);
       M.swr = dt_swr_point(k);
       M.mk_f = getFrequency(k);
+#ifdef DT_LITEVNA
+      if (U.mkb_on) {
+        if (U.mkb >= n) U.mkb = n - 1;
+        int kb = U.mkb * (sweep_points - 1) / (n - 1);
+        M.mkb_on = 1; M.mkb = U.mkb; M.mkb_f = getFrequency(kb); M.mkb_swr = dt_swr_point(kb);
+      }
+#endif
 #ifdef DT_RES_MARK
       if (U.chart != DT_CHART_SWR) dt_res_find(k);
 #endif
@@ -1856,6 +1869,7 @@ static void dt_build_model(void) {
     M.keys[4] = "BAND";
 #ifdef DT_LITEVNA
     M.keys[2] = dt_hold ? "RESUME" : "HOLD";       // the charts' third key (the arrows are not drawn)
+    M.keys[1] = U.mkb_on ? "CLEAR B" : "MARK B";   // a second marker: B stays where it is, the jog moves A, the difference is written under the chart
 #endif
 #endif
     break;
@@ -3619,7 +3633,7 @@ static void dt_back(void) {
 
 // SWR, Smith or R/X chart of the band in use (pick one first if there is none)
 static void dt_chart_open(int chart) {
-  U.chart = chart; U.mk_set = 0;
+  U.chart = chart; U.mk_set = 0; U.mkb_on = 0;
   if (dt_band < 0) { dt_go(V_GROUPS, 0); return; }
   dt_select_band(dt_band);
   U.have = false;
@@ -3841,7 +3855,7 @@ static char *dt_exp_num(char *p, double v, int dec) {     // v with dec digits a
 }
 static int dt_export_sd(void) {                           // 1 = written, 0 = nothing to export, -1 no card, -2 write failed
   static const char hex[] = "0123456789";
-  char name[24];
+  char name[28];
   if (f_mount(fs_volume, "", 1) != FR_OK) return -1;
   if (sweep_points < 2 || frequency1 <= frequency0) return 0;
   f_mkdir("DIPSTICK");
@@ -3886,6 +3900,26 @@ static int dt_export_sd(void) {                           // 1 = written, 0 = no
     }
     if (f_close(fs_file) != FR_OK) return -2;
   }
+#ifdef DT_S21
+  if (dt_s21_last.have && dt_s21_last.f0 == frequency0 && dt_s21_last.f1 == frequency1 && dt_s21_last.n == sweep_points) {
+    // Loss / Gain, if it was the last thing swept: S21 in dB (the size only: the phase of S21 is not checked on a unit,
+    // and S12 and S22 are not measured at all, so there is no S2P file)
+    name[15] = hex[n % 10]; name[14] = hex[(n / 10) % 10]; name[13] = hex[(n / 100) % 10]; name[12] = hex[(n / 1000) % 10];
+    name[16] = 'L'; name[17] = '.'; name[18] = 'C'; name[19] = 'S'; name[20] = 'V'; name[21] = 0;
+    if (f_open(fs_file, name, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) return -2;
+    char *p = dt_exp_str(line, dt_s21_last.thru ? "# S21 in dB, size only, corrected with the THRU step\n" : "# S21 in dB, size only, NOT corrected: no THRU step\n");
+    p = dt_exp_str(p, "MHz,S21_dB\n");
+    f_write(fs_file, line, (UINT)(p - line), &w);
+    for (int i = 0; i < sweep_points; i++) {
+      float m2 = measured[1][i][0] * measured[1][i][0] + measured[1][i][1] * measured[1][i][1];
+      float db = m2 > 1e-12f ? vna_log10f_x_10(m2) : -120.0f;
+      p = dt_exp_num(line, (double)getFrequency(i) / 1e6, 6); *p++ = ',';
+      p = dt_exp_num(p, db, 2); *p++ = '\n';
+      if (f_write(fs_file, line, (UINT)(p - line), &w) != FR_OK || w != (UINT)(p - line)) { f_close(fs_file); return -2; }
+    }
+    if (f_close(fs_file) != FR_OK) return -2;
+  }
+#endif
   DT_LOG("export %d", n);
   return 1;
 }
@@ -4473,6 +4507,8 @@ static void dt_select(void) {
 #endif
         return;
 #ifdef DT_CAL_SETS
+      case S_AVG: { unsigned n = DT_AVG_N; n = n >= 8 ? 1 : n * 2;      // off, 2, 4, 8 and round again; the average starts over
+                    config._reserved[3] = (uint8_t)(0xA0 | (n == 8 ? 3 : n == 4 ? 2 : n == 2 ? 1 : 0)); dt_avg_have = 0; break; }
       case S_SETS:    dt_sets_open(); return;
       case S_EXPORT:  { int n = dt_export_sd(); dt_export_result(n); } U.dirty = true; return;
 #else
@@ -4804,7 +4840,11 @@ static void dt_key(int k) {
     }
 #endif
     if (k == 0) dt_back();
+#if defined(DT_LITEVNA) && defined(DT_BAND_PICK)
+    if (k == 1) { if (U.mkb_on) U.mkb_on = 0; else { U.mkb = U.mk; U.mkb_on = 1; U.mk_set = 1; } U.dirty = true; }   // B where A is now; A stays where the jog leaves it
+#else
     if (k == 1) { dt_band_step(-1); U.mk_set = 0; }
+#endif
 #if defined(DT_LITEVNA) && defined(DT_BAND_PICK)
     if (k == 2) dt_hold_toggle();
 #else
@@ -4937,7 +4977,7 @@ static void dt_help_open(void) {
 // Only with a sweep on the screen; whatever changes what is swept, or leaving the screen, ends it.
 static void dt_hold_toggle(void) {
   if (!dt_hold && !U.have) return;
-  dt_hold ^= 1;
+  dt_hold ^= 1; dt_avg_have = 0;                 // an average from before the pause is not this antenna's
   U.dirty = true;
 }
 #endif

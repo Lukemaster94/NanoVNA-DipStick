@@ -1616,6 +1616,7 @@ static void chart_marker(const dt_model_t *m) {
   int ml = DT_CHART_PX, my = DT_CHART_PY + 3;
   if (m->band_hi > m->band_lo) { int bx0 = graph_x(m, m->band_lo) - G_X + DT_CHART_PX; ml = bx0 + 4; my = chart_label_y(m, bx0); }
   marker_line(m, chart_x(m, m->mk), DT_CHART_PY, DT_CHART_PH, 1, T->strong, ml, my);
+  if (m->mkb_on) marker_line(m, chart_x(m, m->mkb), DT_CHART_PY, DT_CHART_PH, 1, T->accent, ml, my);   // B in the accent color, A in white
 #else
   dt_vline(chart_x(m, m->mk), DT_CHART_PY, DT_CHART_PH, 1, T->strong);
 #endif
@@ -1869,6 +1870,15 @@ static void build_chart(const dt_model_t *m) {
     default:             build_swr_chart(m); break;
   }
 #if !DT_SMALL          // 2.8": the axis labels sit on this line (NO CAL is in the marker card)
+#ifdef DT_LITEVNA
+  if (m->mkb_on && m->chart != DT_CHART_LOSS) {      // "B 7.020 MHz  SWR 1.31    A-B 130 kHz"
+    char t[64], *p = cat(t, "B "); p = dt_fmt_freq(p, m->mkb_f); p = cat(p, "  SWR ");
+    if (m->mkb_swr < 9.995f) p = dt_fmt_fixed(p, m->mkb_swr, 2); else p = cat(p, "HI");
+    p = cat(p, "   A-B ");
+    dt_fmt_freq(p, m->mk_f > m->mkb_f ? m->mk_f - m->mkb_f : m->mkb_f - m->mk_f);
+    dt_text(DT_W / 2, DT_KEYS_Y - 16, &dt_font_small, T->accent_text, DT_CENTER, dt_strdup(t));
+  } else
+#endif
 #ifdef DT_RES_MARK
   if (m->res_n && m->cal) {                          // "RESONANT 14.050 MHz  R 60 ohm  SWR 1.20"
     char t[48], *p = cat(t, "RESONANT ");             // 42 at most: "1234.567 MHz", R 99999
