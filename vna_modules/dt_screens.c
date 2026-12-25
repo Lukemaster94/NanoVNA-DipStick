@@ -710,6 +710,9 @@ static void build_check(const dt_model_t *m) {
     if (m->stars && !(m->flags & DTM_FLAT)) rating(DT_W - 14, y + 75, 14, m->stars);
   }
   y += h;
+#ifdef DT_LITEVNA
+  if (m->exp_msg) dt_text(14, y - 19, &dt_font_small, T->accent_text, DT_LEFT, m->exp_msg);   // HOLD is on: the hint for TO SD, then what it did
+#endif
   // Detail rows
   int rh = DT_CHECK_ROW_H;
   bool ok = (m->flags & DTM_VALID) && !(m->flags & DTM_OPEN);

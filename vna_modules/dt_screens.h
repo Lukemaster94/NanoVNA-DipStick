@@ -170,6 +170,7 @@ typedef struct {
   uint8_t chart, chart_n, mk;  // chart type, samples, marker sample
 #ifdef DT_LITEVNA
   // Cable Fault (a chart of echo level against distance, ca[] in dB)
+  const char *exp_msg;         // Antenna Check, held: the hint or what TO SD did
   float flt_dmax, flt_res, flt_d1, flt_db1, flt_d2, flt_db2;   // metres: the far end of the chart, what it can tell apart, the two strongest echoes
   uint8_t flt_feet, flt_zoom, flt_peaks, flt_nocal;
   uint8_t mkb_on, mkb;         // the second marker B: set, and its sample
