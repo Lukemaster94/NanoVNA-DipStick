@@ -79,6 +79,7 @@ enum { V_MENU, V_CHECK, V_MULTI, V_GROUPS, V_BANDS, V_CAL_SETUP, V_CAL_STEP, V_C
        , V_NAME               // Saved results > NAME: a name for the result, picked from a list (LiteVNA 64)
        , V_NAMEKB             // ... or typed on a keyboard (LiteVNA 64)
        , V_ANT                // Advanced > Antenna Calculator: wire lengths for a frequency (LiteVNA 64)
+       , V_FIT                // Advanced > Which Bands Fit?: every calibrated band rated, best first (LiteVNA 64)
        , V_SVC                // Advanced > Radio Services: the radio services of the chosen country, one tap to their frequency (LiteVNA 64)
 #endif
 };
@@ -115,7 +116,7 @@ static const struct { const char *name; freq_t f; } dt_loss_tbl[] = {
 enum { M_CHECK, M_MULTI, M_TUNE, M_SWR, M_CABLE, M_SAVED, M_CAL, M_ADV, M_SETTINGS, M_COUNT };
 #ifdef DT_S21
 #ifdef DT_LITEVNA
-enum { A_SMITH, A_RX, A_COAXT, A_PART, A_FAULT, A_ANT, A_SVC, A_LOSS, A_FILTER, A_CHOKE, A_COUNT };   // the last three measure through PORT 2
+enum { A_SMITH, A_RX, A_COAXT, A_PART, A_FAULT, A_ANT, A_SVC, A_FIT, A_LOSS, A_FILTER, A_CHOKE, A_COUNT };   // the last three measure through PORT 2
 #else
 enum { A_SMITH, A_RX, A_COAXT, A_LOSS, A_FILTER, A_CHOKE, A_COUNT };   // the last three measure through PORT 2
 #endif
@@ -313,6 +314,8 @@ static struct {
 #ifdef DT_SCAN_GROUPS
   uint8_t scan_pick;                   // V_GROUPS lists the groups for the multi-band scan: 1 from the menu, 2 from the scan
 #endif
+  uint8_t svc_g;                       // Radio Services: 0 the groups, else the services of group svc_g - 1
+  uint8_t fit_b[DT_MULTI_MAX], fit_n, fit_nocal;   // Which Bands Fit?: band (0x80 + n: service n), rows used, bands left out for want of a calibration
   uint8_t multi_state[DT_MULTI_MAX];   // 0 not scanned, 1 measured, 2 no calibration, 3 scanning
   float   multi_swr[DT_MULTI_MAX];
   freq_t  multi_f[DT_MULTI_MAX];
@@ -950,32 +953,66 @@ static void dt_country_set(int c) {
 // channels 868.1 / .3 / .5, US915 and AU915 sub-band 2, AS923 join channels, IN865, KR920 uplinks), the Meshtastic
 // documentation (EU_868 869.525, EU_433 433.875, US slot 20 906.875), the MeshCore EU/UK (Narrow) preset 869.618,
 // Wi-Fi HaLow 863-868 MHz in Europe and 902-928 MHz in the USA.
-typedef struct { uint16_t mask; const char *name; uint32_t khz; } dt_svc_t;
+typedef struct { uint16_t mask; uint8_t grp; const char *name; uint32_t khz, lo, hi; } dt_svc_t;   // lo, hi: a range is judged by its worst SWR; 0 = one frequency
+// More sources: Z-Wave frequencies per region (Wikipedia, Z-Wave: EU 868.4, US 908.4, AU/NZ 919.8, India 865.2); the European
+// SRD bands (433.05-434.79, 2400-2483.5, 5725-5875 and the 863-870 sub-bands, Wikipedia, Short-range device); CB: Germany
+// 80 channels 26.565-27.405, the US 40 channels 26.965-27.405 (Wikipedia, Citizens band radio); PMR446 446.0-446.2; AIS
+// 161.975 and 162.025 (SIGID wiki); DAB band III 5A 174.928 to 13F 239.200 (electronics-notes); LTE bands 8, 3, 1, 7 and n78
+// as used in Germany (mobiflip.de, 3GPP band definitions).
+#define DT_SVC_ALL 0x1FFu
+#define DT_SVC_GROUPS 5
+static const char *const dt_svc_grp[DT_SVC_GROUPS] = {"LoRa and mesh", "Smart home", "Voice radio", "Broadcast, ships", "Mobile and WLAN"};
 static const dt_svc_t dt_svc[] = {
-  {1 << 0, "LoRaWAN EU868",     868300}, {1 << 0, "Meshtastic EU 868", 869525}, {1 << 0, "Meshtastic EU 433", 433875},
-  {1 << 0, "MeshCore EU/UK",    869618}, {1 << 0, "Wi-Fi HaLow EU",    865500},
-  {1 << 1, "LoRaWAN US915",     904600}, {1 << 1, "Meshtastic US",     906875}, {1 << 1, "Wi-Fi HaLow US",    915000},
-  {1 << 2, "LoRaWAN AU915",     917500},
-  {1 << 3, "LoRaWAN AS923",     923200},
-  {1 << 4, "LoRaWAN IN865",     865500},
-  {1 << 5, "LoRaWAN KR920",     922700},
+  {1 << 0, 0, "LoRaWAN EU868",     868300, 0, 0}, {1 << 0, 0, "Meshtastic EU 868", 869525, 0, 0}, {1 << 0, 0, "Meshtastic EU 433", 433875, 0, 0},
+  {1 << 0, 0, "MeshCore EU/UK",    869618, 0, 0}, {1 << 0, 0, "Wi-Fi HaLow EU",    865500, 863000, 868000},
+  {1 << 1, 0, "LoRaWAN US915",     904600, 0, 0}, {1 << 1, 0, "Meshtastic US",     906875, 0, 0}, {1 << 1, 0, "Wi-Fi HaLow US",    915000, 902000, 928000},
+  {1 << 2, 0, "LoRaWAN AU915",     917500, 0, 0},
+  {1 << 3, 0, "LoRaWAN AS923",     923200, 0, 0},
+  {1 << 4, 0, "LoRaWAN IN865",     865500, 0, 0},
+  {1 << 5, 0, "LoRaWAN KR920",     922700, 0, 0},
+  {1 << 0, 1, "Z-Wave EU",         868400, 0, 0}, {1 << 1, 1, "Z-Wave US",         908400, 0, 0}, {1 << 2, 1, "Z-Wave AU / NZ",    919800, 0, 0},
+  {1 << 4, 1, "Z-Wave India",      865200, 0, 0}, {1 << 0, 1, "433 MHz ISM",       433920, 433050, 434790},
+  {DT_SVC_ALL, 1, "WLAN 2.4 GHz", 2441750, 2400000, 2483500},
+  {1 << 0, 2, "CB radio EU",        26985, 26565, 27405}, {1 << 1, 2, "CB radio US",        27185, 26965, 27405}, {1 << 0, 2, "PMR446",           446100, 446000, 446200},
+  {DT_SVC_ALL, 3, "AIS ships",     162000, 161975, 162025}, {1 << 0, 3, "DAB+ radio",      207064, 174928, 239200},
+  {1 << 0, 4, "LTE 900",           920000, 880000, 960000}, {1 << 0, 4, "LTE 1800",       1795000, 1710000, 1880000},
+  {1 << 0, 4, "LTE 2100",         2045000, 1920000, 2170000}, {1 << 0, 4, "LTE 2600",     2595000, 2500000, 2690000},
+  {1 << 0, 4, "5G n78",           3550000, 3300000, 3800000},
+  {DT_SVC_ALL, 4, "WLAN 5.8 GHz", 5800000, 5725000, 5875000},
 };
-static int dt_svc_n(void) {
+#define DT_SVC_N (sizeof dt_svc / sizeof dt_svc[0])
+// The services of this country in group g (g < 0: every group), and the k-th of them
+static int dt_svcg_n(int g) {
   int n = 0, c = dt_country();
-  for (unsigned i = 0; i < sizeof dt_svc / sizeof dt_svc[0]; i++) if (dt_svc[i].mask & (1u << c)) n++;
+  for (unsigned i = 0; i < DT_SVC_N; i++) if ((dt_svc[i].mask & (1u << c)) && (g < 0 || dt_svc[i].grp == g)) n++;
   return n;
 }
-static const dt_svc_t *dt_svc_at(int k) {
+static const dt_svc_t *dt_svcg_at(int g, int k) {
   int c = dt_country();
-  for (unsigned i = 0; i < sizeof dt_svc / sizeof dt_svc[0]; i++) if (dt_svc[i].mask & (1u << c)) { if (!k--) return &dt_svc[i]; }
+  for (unsigned i = 0; i < DT_SVC_N; i++) if ((dt_svc[i].mask & (1u << c)) && (g < 0 || dt_svc[i].grp == g)) { if (!k--) return &dt_svc[i]; }
   return NULL;
 }
+// The groups that have something for this country: the i-th of them, and how many
+static int dt_svcgrp_n(void) { int n = 0; for (int g = 0; g < DT_SVC_GROUPS; g++) if (dt_svcg_n(g)) n++; return n; }
+static int dt_svcgrp_at(int i) { for (int g = 0; g < DT_SVC_GROUPS; g++) if (dt_svcg_n(g) && !i--) return g; return 0; }
+static int dt_svcgrp_row(int grp) { int r = 0; for (int g = 0; g < grp; g++) if (dt_svcg_n(g)) r++; return r; }
+// What the Radio Services list is showing: the groups (U.svc_g 0), or the services of group U.svc_g - 1
+static int dt_svc_n(void) { return U.svc_g ? dt_svcg_n(U.svc_g - 1) : dt_svcgrp_n(); }
+static const dt_svc_t *dt_svc_at(int k) { return U.svc_g ? dt_svcg_at(U.svc_g - 1, k) : NULL; }
 static void dt_goto_freq(freq_t f);
 static void dt_svc_go(int k) {
+  if (!U.svc_g) { if (k < dt_svcgrp_n()) { U.svc_g = (uint8_t)(dt_svcgrp_at(k) + 1); dt_go(V_SVC, 0); } return; }   // a group: its services
   const dt_svc_t *v = dt_svc_at(k);
   if (v) dt_goto_freq((freq_t)v->khz * 1000);
-  else dt_go(V_SETTINGS, S_ITU);                    // nothing listed: pick the country
 }
+#endif
+
+#ifdef DT_LITEVNA
+// The bands of group g that this region has (see dt_band_hidden): how many, the i-th, and where band b is among them
+static bool dt_band_hidden(int b);
+static int dt_gcount(int g) { int n = 0; for (int i = 0; i < dt_groups[g].count; i++) if (!dt_band_hidden(dt_groups[g].first + i)) n++; return n; }
+static int dt_gband(int g, int i) { for (int j = 0; j < dt_groups[g].count; j++) if (!dt_band_hidden(dt_groups[g].first + j) && !i--) return dt_groups[g].first + j; return dt_groups[g].first; }
+static int dt_gindex(int g, int b) { int n = 0; for (int j = 0; j < dt_groups[g].count; j++) { int x = dt_groups[g].first + j; if (dt_band_hidden(x)) continue; if (x == b) return n; n++; } return -1; }
 #endif
 
 static void dt_saved_delete(int i) {
@@ -1086,6 +1123,7 @@ static const char *const dt_adv_notes[] = {
   "Where a cable is open, shorted, kinked or badly joined: echoes against distance, from the length of a few metres up to a hundred. The cable's far end shows too.",
   "How long to cut the wire for a frequency: a dipole, a quarter-wave vertical with radials, or a full-wave loop. Then straight to Antenna Check.",
   "LoRaWAN, Meshtastic, MeshCore and Wi-Fi HaLow for your country: one tap opens Antenna Check on their frequency.",
+  "Sweeps every calibrated band and lists how well your antenna does on each: best first, in plain words.",
 #endif
 #ifdef DT_S21
   "Loss or gain through whatever joins PORT 1 to PORT 2, across the band or wide. Needs the THRU step.",
@@ -1143,6 +1181,9 @@ static const char *dt_help_text(uint8_t view) {
   case V_ANT:      return "#ANTENNA CALCULATOR\nType the frequency you want to use. It shows how long to cut a dipole (both legs and each leg), a quarter-wave vertical with its radials, and a full-wave loop.\n"
                           "#WIRE FACTOR\nBare wire in free air needs about 95 percent of the wavelength. Insulated wire, thick tubing or a nearby roof or tree need 2 to 5 percent shorter: change the factor with the jog or FACTOR.\n"
                           "#THEN TRIM\nCut a little long. CHECK opens Antenna Check on this frequency: SHORTEN or LENGTHEN tells which way to trim. The lengths are for the wire only, not the feed line.";
+  case V_FIT:      return "#WHICH BANDS FIT?\nSweeps every calibrated band once and rates it, best first: GREAT up to SWR 1.5, GOOD up to 2, FAIR up to 3, POOR above. Tap a row to open Antenna Check there.\n"
+                          "#SERVICES\nThe services of your country come first. A wide one such as HaLow is rated by its worst SWR over the whole range.\n"
+                          "#READ IT RIGHT\nA good SWR only means the antenna matches the radio, not that it radiates well. Bands without a calibration are not rated.";
   case V_SVC:      return "#RADIO SERVICES\nLoRaWAN, Meshtastic, MeshCore and Wi-Fi HaLow for the country chosen in Settings. Tap one: Antenna Check opens on its frequency. Wide services show their middle.\n"
                           "#WHAT IS LISTED\nOnly what was checked against the LoRaWAN Regional Parameters, the Meshtastic documentation, the MeshCore community page or Wi-Fi HaLow documents. Nothing else is guessed.";
   case V_PART:     return "#COIL / CAPACITOR\nPut a coil or capacitor on PORT 1 and press START. Every calibrated range is swept, and it shows what the part is worth, its Q and its own self-resonance.\n"
@@ -1280,7 +1321,7 @@ static void dt_drop_nav(void) {
   bool drop = false;
   if (U.conn) return;
   switch (U.view) {
-  case V_MENU: case V_ADV: case V_GROUPS: case V_BANDS: case V_CAL_SETUP: case V_SETTINGS: case V_CUSTOM: case V_NAME: case V_SVC:
+  case V_MENU: case V_ADV: case V_GROUPS: case V_BANDS: case V_CAL_SETUP: case V_SETTINGS: case V_CUSTOM: case V_NAME: case V_SVC: case V_FIT:
 #ifdef DT_BAND_RC_FIRST
   case V_CHAN:
 #endif
@@ -1551,11 +1592,12 @@ static void dt_build_model(void) {
   case V_ADV: {
 #ifdef DT_S21
 #ifdef DT_LITEVNA
-    static const char *const labels[A_COUNT] = {"Smith Chart", "R + jX Chart", "Coax Test", "Coil / Capacitor", "Cable Fault", "Antenna Calculator", "Radio Services", "Loss / Gain", "Filter Check", "Choke Check"};
+    static const char *const labels[A_COUNT] = {"Smith Chart", "R + jX Chart", "Coax Test", "Coil / Capacitor", "Cable Fault", "Antenna Calculator", "Radio Services", "Which Bands Fit?", "Loss / Gain", "Filter Check", "Choke Check"};
     M.items[A_PART].value = "PORT 1";
     M.items[A_FAULT].value = "PORT 1";
     M.items[A_ANT].value = "no cable";
     M.items[A_SVC].value = dt_ctry[dt_country()].name;
+    M.items[A_FIT].value = "scan all";
 #else
     static const char *const labels[A_COUNT] = {"Smith Chart", "R + jX Chart", "Coax Test", "Loss / Gain", "Filter Check", "Choke Check"};
 #endif
@@ -1747,9 +1789,9 @@ static void dt_build_model(void) {
 #ifdef DT_LITEVNA
     bool fg = U.group == DT_FAVG;
     M.screen = DT_SCR_LIST; M.title = fg ? "FAVOURITES" : dt_groups[U.group].name;
-    int first = fg ? 0 : dt_groups[U.group].first, n = fg ? dt_pf_nfav() : dt_groups[U.group].count;
+    int n = fg ? dt_pf_nfav() : dt_gcount(U.group);
     for (int i = 0; i < n && i < DT_LIST_MAX; i++) {
-      int b = fg ? dt_pf.fav[i] : first + i;
+      int b = fg ? dt_pf.fav[i] : dt_gband(U.group, i);
       int slot = dt_band_cal_slot(b);
       M.items[i].label = dt_bands[b].name;
       M.items[i].value = slot >= 0 ? dt_cal_label(slot, b) : "NO CAL";
@@ -1760,7 +1802,7 @@ static void dt_build_model(void) {
       }
     }
     M.n_items = n;
-    { int cur = fg ? dt_pf.fav[U.sel < n ? U.sel : 0] : first + U.sel;
+    { int cur = fg ? dt_pf.fav[U.sel < n ? U.sel : 0] : dt_gband(U.group, U.sel);
       M.note = fg ? "The bands you keep close. FAV TAKES OFF the one marked." : "FAV keeps a band in your Favourites: its own group, last in the BANDS list.";
       if (!fg && !n) cur = -1;
       dt_set_keys("BACK", n && dt_fav_has(cur) ? "UNFAV" : "FAV", "DOWN", "SELECT"); }
@@ -2403,19 +2445,56 @@ static void dt_build_model(void) {
     dt_set_keys("BACK", "AGAIN", NULL, NULL); M.key_wide_last = 1;
     break;
   }
+  case V_FIT: {
+    M.screen = DT_SCR_LIST; M.title = "WHICH BANDS FIT?";
+    for (int i = 0; i < U.fit_n; i++) {
+      float sw = U.multi_swr[i];
+      char *t = dt_multi_txt[i];
+      M.items[i].label = U.fit_b[i] & 0x80 ? dt_svcg_at(0, U.fit_b[i] & 0x7F)->name : dt_bands[U.fit_b[i]].name;
+      if (sw < 0) { M.items[i].value = "NO CAL"; M.items[i].value_warn = 1; continue; }   // no calibration reaches this service
+      const char *w = sw <= 1.5f ? "GREAT" : sw <= 2.0f ? "GOOD" : sw <= 3.0f ? "FAIR" : "POOR";
+      strcpy(t, w); t += strlen(t); *t++ = ' ';
+      t = dt_fmt_fixed(t, sw < 9.9f ? sw : 9.9f, 1);
+      if (!(U.fit_b[i] & 0x80)) { *t++ = ' '; *t++ = '\x80'; *t++ = ' '; dt_fmt_fixed(t, U.multi_f[i] / 1e6f, U.multi_f[i] >= 100000000 ? 2 : 3); }
+      else *t = 0;
+      M.items[i].value = dt_multi_txt[i];
+      M.items[i].value_good = sw <= 2.0f;
+      M.items[i].value_warn = sw > 3.0f ? 9 : sw > 2.0f ? 1 : 0;
+    }
+    M.n_items = U.fit_n;
+    if (U.fit_nocal && U.fit_n < DT_LIST_MAX) {
+      static char nc[20];
+      char *t = dt_fmt_uint(nc, U.fit_nocal); strcpy(t, U.fit_nocal == 1 ? " band not rated" : " bands not rated");
+      M.items[M.n_items].label = nc; M.items[M.n_items].value = "CALIBRATE"; M.items[M.n_items].value_warn = 1; M.n_items++;
+    }
+    M.note = U.multi_busy ? DT_SCANNING_NOTE : U.fit_n ? "A good SWR means matched, not that it radiates well." : "No calibrated band yet: calibrate first.";
+    M.note_tight = 1;
+    dt_set_keys("BACK", "SCAN", NULL, "OPEN");
+    break;
+  }
   case V_SVC: {
     static char fr[DT_LIST_MAX][14];
-    M.screen = DT_SCR_LIST; M.title = "RADIO SERVICES";
+    M.screen = DT_SCR_LIST;
     int n = dt_svc_n();
-    for (int i = 0; i < n; i++) {
-      const dt_svc_t *v = dt_svc_at(i);
-      M.items[i].label = v->name;
-      char *t = dt_fmt_mhz3(fr[i], (freq_t)v->khz * 1000); strcpy(t, " MHz"); M.items[i].value = fr[i];
+    if (!U.svc_g) {                                // the groups
+      M.title = "RADIO SERVICES";
+      for (int i = 0; i < n; i++) {
+        int g = dt_svcgrp_at(i);
+        M.items[i].label = dt_svc_grp[g];
+        char *t = dt_fmt_uint(fr[i], (uint32_t)dt_svcg_n(g)); strcpy(t, " listed"); M.items[i].value = fr[i];
+      }
+      M.note = "Pick a group. Your country: change it in Settings > Country / region. Only what was checked at a source is listed.";
+    } else {
+      M.title = dt_svc_grp[U.svc_g - 1];
+      for (int i = 0; i < n; i++) {
+        const dt_svc_t *v = dt_svc_at(i);
+        M.items[i].label = v->name;
+        char *t = dt_fmt_mhz3(fr[i], (freq_t)v->khz * 1000); strcpy(t, " MHz"); M.items[i].value = fr[i];
+      }
+      M.note = "One tap opens Antenna Check on that frequency. A wider service shows its middle.";
     }
     if (!n) { M.items[0].label = "No services listed"; M.items[0].value = "Settings"; n = 1; }
     M.n_items = n;
-    M.note = dt_svc_n() ? "Your country: change it in Settings. One tap opens Antenna Check on that frequency. Wider services show their middle."
-                        : "Nothing checked is listed for this country yet. Pick another one in Settings > Country / region.";
     dt_set_keys("BACK", "UP", "DOWN", "SELECT");
     break;
   }
@@ -3490,6 +3569,98 @@ static void dt_multi_scan(void) {
   U.dirty = true;
 }
 
+#ifdef DT_LITEVNA
+// Which Bands Fit?: one sweep of every band that has a calibration (the RC / FPV copies of the LoRa bands left out),
+// the best SWR of each, kept best first; the services of the country are rated first, at their frequency (a range:
+// its worst SWR). 12 rows at most. A band without a calibration is not rated, only counted.
+static void dt_fit_put(uint8_t id, float swr, freq_t f, int from) {          // insert at its place, rows from..; the worst falls off the end
+  int n = U.fit_n;
+  int at = from;
+  while (at < n && U.multi_swr[at] <= swr) at++;
+  if (at >= DT_MULTI_MAX) return;
+  if (n < DT_MULTI_MAX) n++;
+  for (int j = n - 1; j > at; j--) { U.multi_swr[j] = U.multi_swr[j - 1]; U.multi_f[j] = U.multi_f[j - 1]; U.fit_b[j] = U.fit_b[j - 1]; }
+  U.multi_swr[at] = swr; U.multi_f[at] = f; U.fit_b[at] = id; U.fit_n = (uint8_t)n;
+}
+// Bands that this region does not have: 1.25m and 33cm (Region 2 only), MURS and GMRS / FRS (USA and Canada). Left out of the
+// lists and the scan; the band numbers, and so every saved result and calibration, stay as they are.
+static bool dt_band_hidden(int b) {
+  if (dt_itu == DT_ITU_R2) return false;
+  return b == 12 || b == 14 || b == 20 || b == 22;
+}
+static void dt_fit_scan(void) {
+  int loaded = -1, ns = dt_svcg_n(0);
+  if (ns > 8) ns = 8;
+  float svc_sw[8];                                          // the SWR of a service; -1: no calibration covers it
+  U.fit_n = 0; U.fit_nocal = 0;
+  U.multi_busy = 1;
+  DT_SCAN_BEGIN();
+  for (int i = 0; i < ns; i++) {                            // the services of group 0 first: each on its own, at its frequency or over its range
+    svc_sw[i] = -1;
+    if (DT_SCAN_STOPPED()) break;
+    const dt_svc_t *v = dt_svcg_at(0, i);
+    freq_t fk = (freq_t)v->khz * 1000, lo = v->lo ? (freq_t)v->lo * 1000 : fk - fk / 100, hi = v->lo ? (freq_t)v->hi * 1000 : fk + fk / 100;
+    int slot = dt_cal_slot_for(lo, hi);
+    if (slot < 0) continue;
+    dt_render();
+    if (slot != loaded) { load_properties(slot); loaded = slot; }
+    dt_sweep_now(lo, hi, 51);
+    if (DT_SCAN_STOPPED()) break;
+    float w = 0, bd = 1e30f;
+    for (int k = 0; k < sweep_points; k++) {
+      float sw = dt_swr_point(k);
+      if (v->lo) { if (sw > w) w = sw; }                   // the worst of the range
+      else { freq_t f = getFrequency(k), d = f > fk ? f - fk : fk - f; if ((float)d < bd) { bd = (float)d; w = sw; } }
+    }
+    svc_sw[i] = !(w == w) || w > 99.0f ? 99.0f : w;
+  }
+#ifdef DT_BAND_RC_FIRST
+  const int last = DT_BAND_RC_FIRST;
+#else
+  const int last = DT_BAND_COUNT;
+#endif
+  for (int b = 0; b < last; b++) {
+    if (DT_SCAN_STOPPED()) break;
+    if (dt_band_hidden(b)) continue;
+    int slot = dt_band_cal_slot(b);
+    if (slot < 0) { U.fit_nocal++; continue; }
+    dt_render();
+    if (slot != loaded) { load_properties(slot); loaded = slot; }
+    dt_sweep_now(dt_band_lo(b), dt_band_hi(b), 51);
+    if (DT_SCAN_STOPPED()) break;
+    int imin = 0;
+    float smin = INFINITY;
+    for (int k = 0; k < sweep_points; k++) { float sw = dt_swr_point(k); if (sw < smin) { smin = sw; imin = k; } }
+    if (!(smin < 99.0f)) smin = 99.0f;
+    dt_fit_put((uint8_t)b, smin, getFrequency(imin), 0);
+  }
+  DT_SCAN_END();
+  U.multi_busy = 0;
+  last_button = 0;
+  // the services go first, in the order of the list, each as its own row; then the bands, best first
+  { int nb = U.fit_n;
+    uint8_t bb[DT_MULTI_MAX]; float bs[DT_MULTI_MAX]; freq_t bf[DT_MULTI_MAX];
+    for (int i = 0; i < nb; i++) { bb[i] = U.fit_b[i]; bs[i] = U.multi_swr[i]; bf[i] = U.multi_f[i]; }
+    U.fit_n = 0;
+    for (int i = 0; i < ns && U.fit_n < DT_MULTI_MAX; i++) {
+      int at = U.fit_n++; U.fit_b[at] = (uint8_t)(0x80 | i); U.multi_swr[at] = svc_sw[i]; U.multi_f[at] = (freq_t)dt_svcg_at(0, i)->khz * 1000;
+    }
+    int cap = DT_MULTI_MAX < DT_LIST_MAX ? DT_MULTI_MAX : DT_LIST_MAX - 1;               // a row is kept for the "not rated" line
+    if (!U.fit_nocal && DT_MULTI_MAX < DT_LIST_MAX) cap = DT_MULTI_MAX;
+    for (int i = 0; i < nb && U.fit_n < cap; i++) { int at = U.fit_n++; U.fit_b[at] = bb[i]; U.multi_swr[at] = bs[i]; U.multi_f[at] = bf[i]; }
+  }
+  if (dt_band >= 0) dt_select_band(dt_band);
+  U.sel = 0; U.dirty = true;
+}
+static void dt_fit_open(void) { U.fit_n = 0; U.fit_nocal = 0; dt_go(V_FIT, 0); dt_fit_scan(); }
+static void dt_open_band(int b);
+static void dt_fit_go(int r) {
+  if (r >= U.fit_n) { dt_go(V_CAL_SETUP, 0); return; }                          // the "not rated" line: calibrate
+  uint8_t id = U.fit_b[r];
+  if (id & 0x80) dt_goto_freq((freq_t)dt_svcg_at(0, id & 0x7F)->khz * 1000); else dt_open_band(id);
+}
+#endif
+
 #ifdef DT_S21
 //------------------------------------------------------------------------------
 // PORT 2 (DT-2.0): Loss / Gain, Filter Check and Choke Check measure what gets
@@ -3837,7 +4008,7 @@ static int dt_list_len(void) {
     case V_CHAN:      return 40;                   // the cells of the channel table
 #endif
 #ifdef DT_LITEVNA
-    case V_BANDS:     return U.group == DT_FAVG ? dt_pf_nfav() : dt_groups[U.group].count;
+    case V_BANDS:     return U.group == DT_FAVG ? dt_pf_nfav() : dt_gcount(U.group);
 #else
     case V_BANDS:     return dt_groups[U.group].count;
 #endif
@@ -3850,6 +4021,7 @@ static int dt_list_len(void) {
 #ifdef DT_LITEVNA
     case V_NAME:      return DT_NAME_COUNT;
     case V_SVC:       return dt_svc_n() ? dt_svc_n() : 1;
+    case V_FIT:       return U.fit_n + (U.fit_nocal ? 1 : 0);
 #endif
   }
   return 0;
@@ -4044,7 +4216,8 @@ static void dt_back(void) {
 #ifdef DT_LITEVNA
     case V_PART:      dt_go(V_ADV, A_PART); break;
     case V_ANT:       dt_go(V_ADV, A_ANT); break;
-    case V_SVC:       dt_go(V_ADV, A_SVC); break;
+    case V_SVC:       if (U.svc_g) { int g = U.svc_g - 1; U.svc_g = 0; dt_go(V_SVC, (uint8_t)dt_svcgrp_row(g)); } else dt_go(V_ADV, A_SVC); break;
+    case V_FIT:       dt_go(V_ADV, A_FIT); break;
 #endif
     case V_ADV:       dt_go(V_MENU, M_ADV); break;
     case V_CABLE:
@@ -4864,6 +5037,7 @@ static void dt_select(void) {
   case V_PART: dt_part_go(); break;               // jog push: AGAIN
   case V_ANT: dt_goto_freq(U.ant_f); break;       // jog push: CHECK
   case V_SVC: dt_svc_go(U.sel); break;            // a tap or the jog: that service's frequency
+  case V_FIT: dt_fit_go(U.sel); break;            // a tap or the jog: that band or service in Antenna Check
 #endif
   case V_CABLE_TBL: dt_back(); break;
   case V_MENU:
@@ -4892,7 +5066,8 @@ static void dt_select(void) {
     if (U.sel == A_PART) { dt_part_open(); break; }
     if (U.sel == A_FAULT) { dt_fault_open(); break; }
     if (U.sel == A_ANT) { dt_ant_open(); break; }
-    if (U.sel == A_SVC) { dt_go(V_SVC, 0); break; }
+    if (U.sel == A_SVC) { U.svc_g = 0; dt_go(V_SVC, 0); break; }
+    if (U.sel == A_FIT) { dt_fit_open(); break; }
 #endif
     if (U.sel == A_COAXT) { U.cx_step = 0; U.cx_err = 0; if (!U.cx_lstep) U.cx_lstep = 1; dt_go(V_COAXT, 0); }
     else if (U.sel < A_COAXT) { U.chart_adv = 1; dt_chart_open(DT_CHART_SMITH + U.sel - A_SMITH); }
@@ -4942,13 +5117,17 @@ static void dt_select(void) {
 #endif
     U.group = U.sel;
     int sel = 0;
+#ifdef DT_LITEVNA
+    { int gi = dt_gindex(U.group, dt_band); if (gi >= 0) sel = gi; }
+#else
     if (dt_band >= dt_groups[U.group].first && dt_band < dt_groups[U.group].first + dt_groups[U.group].count)
       sel = dt_band - dt_groups[U.group].first;
+#endif
     dt_go(V_BANDS, sel);
     break;
   }
 #ifdef DT_LITEVNA
-  case V_BANDS:     dt_open_band(U.group == DT_FAVG ? dt_pf.fav[U.sel < dt_pf_nfav() ? U.sel : 0] : dt_groups[U.group].first + U.sel); break;
+  case V_BANDS:     dt_open_band(U.group == DT_FAVG ? dt_pf.fav[U.sel < dt_pf_nfav() ? U.sel : 0] : dt_gband(U.group, U.sel)); break;
 #else
   case V_BANDS:     dt_open_band(dt_groups[U.group].first + U.sel); break;
 #endif
@@ -5183,6 +5362,12 @@ static void dt_key(int k) {
 #endif
   switch (U.view) {
 #ifdef DT_LITEVNA
+  case V_FIT:                                      // BACK, SCAN, OPEN
+    if (U.multi_busy) break;
+    if (k == 0) dt_back();
+    if (k == 1) dt_fit_scan();
+    if (k == 3) dt_select();
+    break;
   case V_ANT:                                      // BACK, FREQ, FACTOR, CHECK
     if (k == 0) dt_back();
     if (k == 1) dt_kp_open_ant();
@@ -5483,7 +5668,7 @@ static void dt_key(int k) {
     if (k == 1) {
       int n = dt_list_len();
       if (n) {
-        int b = U.group == DT_FAVG ? dt_pf.fav[U.sel < n ? U.sel : 0] : dt_groups[U.group].first + U.sel;
+        int b = U.group == DT_FAVG ? dt_pf.fav[U.sel < n ? U.sel : 0] : dt_gband(U.group, U.sel);
         if (!dt_fav_toggle(b)) { U.exp_msg = NULL; }
         if (U.group == DT_FAVG) { int m = dt_pf_nfav(); if (!m) { dt_go(V_GROUPS, DT_GROUPS + (U.band_pick ? 0 : 1)); break; } if (U.sel >= m) U.sel = (uint8_t)(m - 1); }
         U.dirty = true;
