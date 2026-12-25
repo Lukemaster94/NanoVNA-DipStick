@@ -82,9 +82,16 @@ char *dt_fmt_fixed(char *p, float v, int decimals) {
 
 static char *cat(char *p, const char *s) { while (*s) *p++ = *s++; *p = 0; return p; }
 
+#if defined(DT_LITEVNA) && defined(DT_FREQ64)
+// LiteVNA: the common way to write 1 to 2 GHz is MHz (ADS-B 1090 MHz, GPS 1575.42 MHz, 23cm 1296 MHz, DECT 1890 MHz),
+// so GHz starts at 2 GHz. A rule of the number alone, so every screen and every way to it agrees.
+#define DT_GHZ(hz) ((hz) >= 2000000000)
+#else
+#define DT_GHZ(hz) ((hz) >= 1000000000)
+#endif
 char *dt_fmt_freq(char *p, dt_hz_t hz) {
 #ifdef DT_FREQ64
-  if (hz >= 1000000000) { p = dt_fmt_fixed(p, hz / 1e9f, 3); return cat(p, " GHz"); }   // 1.296 GHz, 5.800 GHz
+  if (DT_GHZ(hz)) { p = dt_fmt_fixed(p, hz / 1e9f, 3); return cat(p, " GHz"); }   // 1.296 GHz, 5.800 GHz
 #endif
   if (hz >= 1000000) { p = dt_fmt_fixed(p, hz / 1e6f, hz >= 100000000 ? 2 : 3); return cat(p, " MHz"); }
   if (hz >= 1000)    { p = dt_fmt_fixed(p, hz / 1e3f, hz >= 100000 ? 0 : 1);    return cat(p, " kHz"); }
@@ -95,12 +102,12 @@ char *dt_fmt_freq(char *p, dt_hz_t hz) {
 #ifdef DT_FREQ64
 // A frequency for the marker lines: "14.2000 MHz", and from 1 GHz up "4.6000 GHz"
 static char *fmt_mark(char *b, dt_hz_t f) {
-  if (f >= 1000000000) return cat(dt_fmt_fixed(b, f / 1e9f, 4), " GHz");
+  if (DT_GHZ(f)) return cat(dt_fmt_fixed(b, f / 1e9f, 4), " GHz");
   return cat(dt_fmt_fixed(b, f / 1e6f, f < 100000000U ? (DT_SMALL ? 3 : 4) : 3), " MHz");
 }
 // Two edges, "4.370 " NDASH " 4.830 GHz" from 1 GHz up, else as before: MHz, `dec` decimals under 100 MHz
 static char *fmt_edges(char *b, dt_hz_t lo, dt_hz_t hi, int dec) {
-  if (hi >= 1000000000) { b = dt_fmt_fixed(b, lo / 1e9f, 3); b = cat(b, " " NDASH " "); return cat(dt_fmt_fixed(b, hi / 1e9f, 3), " GHz"); }
+  if (DT_GHZ(hi)) { b = dt_fmt_fixed(b, lo / 1e9f, 3); b = cat(b, " " NDASH " "); return cat(dt_fmt_fixed(b, hi / 1e9f, 3), " GHz"); }
   b = dt_fmt_fixed(b, lo / 1e6f, lo < 100000000U ? dec : 2); b = cat(b, " " NDASH " ");
   return cat(dt_fmt_fixed(b, hi / 1e6f, hi < 100000000U ? dec : 2), " MHz");
 }
@@ -648,7 +655,7 @@ static void build_owner(const dt_model_t *m) { (void)m; }
 #ifdef DT_FREQ64
 // Chart axis ends: MHz with three decimals, or GHz from 1 GHz up. Whole numbers, so 6.3 GHz does not
 // come out as 6300.001 from float rounding.
-static bool axis_ghz(const dt_model_t *m) { return m->f0 >= 1000000000; }
+static bool axis_ghz(const dt_model_t *m) { return DT_GHZ(m->f0); }
 static char *axis_fmt(char *p, dt_hz_t hz, bool ghz) {
   uint32_t u = ghz ? (uint32_t)((hz + 500000) / 1000000) : (uint32_t)((hz + 500) / 1000);   // MHz or kHz
   p = dt_fmt_uint(p, u / 1000); *p++ = '.';
