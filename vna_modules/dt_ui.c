@@ -44,7 +44,11 @@ void lcd_set_flip(bool flip);
 #define DT_SET_BAND(n)   (DT_CFG_BAND = (uint8_t)((DT_CFG_BAND & ~DT_BAND_MASK) | ((n) & DT_BAND_MASK)))
 #define DT_FLAG_CLASSIC  DT_FLAG_ITU0   // old name kept for the sim's legacy-flag test
 // Theme byte: low nibble theme, high nibble Cable Check coax type
+#ifdef DT_LITEVNA
+#define DT_THEME_IDX     ((DT_CFG_THEME & 0x0F) < DT_THEME_COUNT ? (DT_CFG_THEME & 0x0F) : DT_THEME_COUNT - 1)   // a number from a later firmware: the last theme, not a wrong one
+#else
 #define DT_THEME_IDX     ((DT_CFG_THEME & 0x0F) % DT_THEME_COUNT)
+#endif
 #define DT_COAX_IDX      ((DT_CFG_THEME >> 4) % DT_COAX_COUNT)
 
 #if defined(DT_LITEVNA) && defined(__USE_SD_CARD__)
