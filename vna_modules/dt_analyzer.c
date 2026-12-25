@@ -62,7 +62,18 @@ const dt_band_t dt_bands[DT_BANDS_ALL] = {
   {2300000000U, 2450000000U, "13cm"},
   {3300000000U, 3500000000U, "9cm"},
   {5650000000ULL, 5850000000ULL, "6cm"},
-  {5725000000ULL, 5875000000ULL, "5.8G WLAN/FPV"},
+  {5725000000ULL, 5875000000ULL, "5.8G WLAN"},
+#endif
+#ifdef DT_BAND_RC_FIRST
+  // RC / FPV group (LiteVNA 64 only): remote control and video links, one list for choosing antennas.
+  // 433 to 915 MHz repeat the LoRa edges, so they use the same calibrations. Last again.
+  {  433050000,   434790000, "RC 433"},
+  {  863000000,   870000000, "RC 868"},
+  {  902000000,   928000000, "RC 915"},
+  {1010000000U,  1360000000U, "FPV 1.3G"},
+  {2400000000U,  2483500000U, "FPV 2.4G"},
+  {5475000000ULL, 5985000000ULL, "FPV 5.8G"},
+  {5725000000ULL, 5875000000ULL, "FPV 5.8G EU"},   // the channels that are legal in Germany and the EU
 #endif
 #ifdef DT_CUSTOM_RANGE
   // The range the user typed (DT_BAND_CUSTOM). Its edges are dt_custom_lo and dt_custom_hi.
@@ -558,6 +569,37 @@ void dt_filter_analyze(dt_filter_t *r, float ref) {
   if (n < 3 || pk < -40.0f) { r->type = DT_FILT_NOSIG; return; }
   float lim = pk - 3.0f;
   int a = ip, b = ip;
+#ifdef DT_LITEVNA
+  // A trap with some loss of its own, or a tilt (the cheap RLC modules): the ends are not both within
+  // 3 dB of the least loss, but a low point has a side that comes back to within 6 dB of it on each
+  // side, and the low point is 10 dB under the lower of the two sides: a notch. Its edges are 3 dB
+  // under the lower side. A low-pass or a band-pass has no such second side. The deepest such point
+  // counts, which is not always the deepest point of the sweep (a second dip further out).
+  if (!(dt_s21_db(0) >= lim && dt_s21_db(n - 1) >= lim)) {
+    int bi = -1;
+    float bsh = 0;
+    for (int i = 2; i < n - 2; i++) {
+      float d = dt_s21_db(i);
+      if (d > dt_s21_db(i - 1) || d > dt_s21_db(i + 1) || d > dt_s21_db(i - 2) || d > dt_s21_db(i + 2)) continue;
+      float ls = -200, rs = -200;
+      for (int k = 0; k < i; k++) if (dt_s21_db(k) > ls) ls = dt_s21_db(k);
+      for (int k = i + 1; k < n; k++) if (dt_s21_db(k) > rs) rs = dt_s21_db(k);
+      float sh = ls < rs ? ls : rs;
+      if (sh >= pk - 6.0f && d <= sh - 10.0f && (bi < 0 || d < dt_s21_db(bi))) { bi = i; bsh = sh; }
+    }
+    if (bi >= 0) {
+      lim = bsh - 3.0f;
+      r->type = DT_FILT_NOTCH;
+      r->notch_db = dt_s21_db(bi); r->f_notch = getFrequency(bi);
+      a = b = bi;
+      while (a > 0 && dt_s21_db(a) < lim) a--;
+      while (b < n - 1 && dt_s21_db(b) < lim) b++;
+      r->f_lo = dt_s21_cross(a, a + 1, lim);
+      r->f_hi = dt_s21_cross(b, b - 1, lim);
+      return;
+    }
+  }
+#endif
   if (dt_s21_db(0) >= lim && dt_s21_db(n - 1) >= lim) {
     if (mn > pk - 10.0f) { r->type = DT_FILT_FLAT; return; }
     r->type = DT_FILT_NOTCH;                         // its 3 dB edges, walked out from the deepest point
@@ -601,6 +643,30 @@ static float dt_loss_at(freq_t f) {
 }
 
 float dt_cable_loss_at(freq_t f) { return dt_loss_at(f); }
+
+#ifdef DT_PORT_EXT
+// Port extension (issue #257): a cable or adapter sits between the calibration plane and the
+// antenna. Its delay (ext_ps, picoseconds, one way) turns S11 by two trips along it, so the reading
+// is the antenna's own: SWR stays as it is for a lossless cable, but the Smith chart, R + jX and
+// the phase move to the far end. The turn is worked out in whole turns first, in integers: at 6 GHz
+// a float phase has no digits left for a few picoseconds.
+// dt_ext_hold: set while Cable Check and Coax Test sweep. They measure the cable and must see it.
+static bool dt_ext_hold;
+static void dt_ext_rotate(float d[2], freq_t f, uint32_t ext_ps) {
+  uint64_t t = ((uint64_t)f * 2u * ext_ps) % 1000000000000ULL;     // turns x 1e12
+  // sin and cos from a short series on the nearest quarter turn (|r| <= 45 degrees, error under 1e-8):
+  // libm's sinf and cosf would add 6 KB to the LiteVNA 64 build for this
+  float u = (float)t * (4.0f / 1e12f);                              // quarter turns
+  int q = (int)(u + 0.5f);
+  float r = (u - (float)q) * 1.57079633f, r2 = r * r;
+  float sn = r * (1.0f + r2 * (-1.0f / 6 + r2 * (1.0f / 120 + r2 * (-1.0f / 5040 + r2 * (1.0f / 362880)))));
+  float cs = 1.0f + r2 * (-0.5f + r2 * (1.0f / 24 + r2 * (-1.0f / 720 + r2 * (1.0f / 40320))));
+  float s, c;
+  switch (q & 3) { case 0: s = sn; c = cs; break; case 1: s = cs; c = -sn; break; case 2: s = -sn; c = -cs; break; default: s = -cs; c = sn; break; }
+  float re = d[0] * c - d[1] * s;
+  d[1] = d[1] * c + d[0] * s; d[0] = re;
+}
+#endif
 
 void dt_cable_analyze(dt_cable_t *c, freq_t f_lo, freq_t f_hi) {
   int n = sweep_points;
@@ -1024,6 +1090,13 @@ int dt_select_band(int b) {
 #else
   if (slot >= 0) load_properties(slot);
   else cal_status &= ~CALSTAT_APPLY;                 // a calibration for another range would be wrong here: show NO CAL
+#endif
+#ifdef DT_FREQ64
+  // FPV 1.3G reaches below the 1 to 3 GHz calibration with half a band each side: stop the view at its edge
+  if (slot >= 0 && b != DT_BAND_CUSTOM) {
+    if (start < cal_frequency0) start = cal_frequency0;
+    if (stop > cal_frequency1) stop = cal_frequency1;
+  }
 #endif
   set_sweep_frequency(ST_START, start);
   set_sweep_frequency(ST_STOP,  stop);

@@ -9,6 +9,9 @@
 // DipStick 2.0 features that are on the H4 only so far. The ports (DT_V2: the NanoVNA-F V2, V3,
 // NanoVNA-F and V2_2 builds) are built without them, so their files stay as they are until each
 // has been tried on its own hardware.
+#if defined(DT_LITEVNA) && defined(DT_FREQ64)
+#define DT_CAL_EVERYTHING     // the LiteVNA 64: Everything is slot 5, This band only moves to slot 6
+#endif
 #ifndef DT_V2
 #define DT_CAL_EVERYTHING     // a fourth range in Calibrate: one rough calibration over 1.5 to 1000 MHz
 #define DT_ADVICE_GATE        // Antenna Check: no trim advice while the best SWR is still HI (10 or more): the
@@ -54,6 +57,9 @@ enum {
   DT_SCR_HELP,         // help text for a screen (note), paragraphs split by '\n'
   DT_SCR_COAXT,        // Coax Test: length, open, short, Z0 and VF
   DT_SCR_FILTER,       // Filter Check: what the filter between the ports passes and blocks (DT_S21)
+#ifdef DT_LITEVNA
+  DT_SCR_CHANNELS,     // FPV 5.8 GHz channel table (LiteVNA 64)
+#endif
 };
 
 enum { DT_CHART_SWR = 0, DT_CHART_SMITH, DT_CHART_RX, DT_CHART_COUNT,
@@ -69,7 +75,11 @@ enum { DT_CHART_SWR = 0, DT_CHART_SMITH, DT_CHART_RX, DT_CHART_COUNT,
 #define DTM_OPEN       0x40
 #define DTM_VALID      0x80
 
+#ifdef DT_PORT_EXT
+#define DT_LIST_MAX   13     // LiteVNA 64: Settings has the port extension row too
+#else
 #define DT_LIST_MAX   12
+#endif
 extern uint8_t dt_help_clipped;      // set by the last help page drawn if any of its text did not make it
 #define DT_COAX_LIST_MAX 12          // Cable Check selector: one row per coax type
 // Glyphs outside ASCII in the DipStick fonts
@@ -111,6 +121,9 @@ typedef struct {
   // keys along the bottom (up to 5, last one is the main action); NULL = unused.
   // DT_KEY_DOWN / DT_KEY_UP draw as a triangle instead of text.
   const char *keys[5];
+#ifdef DT_LITEVNA
+  uint8_t key_main;            // index in keys[] of the highlighted key; 0: the last one (as every screen has it)
+#endif
   uint8_t key_wide_last;       // 1: the main action (last in keys[]) takes double width
   // antenna check
   uint8_t flags;
@@ -118,6 +131,15 @@ typedef struct {
   float t_swr, t_r, t_x;       // at the target frequency (the big number and the impedance row)
   dt_hz_t f_dip, bw, target, f0, f1, band_lo, band_hi;
   const char *mode;            // operating mode under TARGET (CW / SSB / ...), or NULL
+#ifdef DT_LITEVNA
+  const char *mode_label;      // the row's own label (LiteVNA: CHANNEL on the FPV 5.8 GHz bands), or NULL
+#endif
+#ifdef DT_LITEVNA
+  // FPV 5.8 GHz channel table: bands A, B, E, F, R (columns) of eight channels (rows)
+  const uint16_t (*ch_mhz)[8]; // the frequencies, MHz
+  float ch_swr[5][8];          // SWR at each, 0 = no reading
+  uint8_t ch_sel, ch_target;   // the cursor (band * 8 + channel); the channel the target is on, 255 none
+#endif
   float curve[DT_CURVE_MAX];   // SWR across the sweep
   uint8_t curve_n;
   uint8_t stamp;               // DUDE APPROVED easter egg visible
@@ -128,6 +150,12 @@ typedef struct {
   uint8_t ref_n;
   dt_hz_t ref_f0, ref_f1;
   const char *ref_label;       // e.g. "#3  1.20 @ 14.050"
+#ifdef DT_LITEVNA
+  float ref_t_swr;             // the saved curve's SWR at the target, 0 = the target is outside what it swept
+  float ref_best;              // the saved result's best SWR ...
+  dt_hz_t ref_f_dip;           // ... and where it was
+  int8_t ref_cmp;              // live against saved at the target: 1 better, 0 about the same, -1 worse
+#endif
   // tune mode (uses swr, r, x, uncal; flags DTM_VALID / DTM_OPEN)
   dt_hz_t tune_f, tune_step;
   float tune_best;             // lowest SWR seen at this frequency, 0 = none
@@ -209,9 +237,13 @@ typedef struct {
   float fl_blk[3];             // dB at half, twice and three times the band's center; above 0: not in the sweep
   const char *fl_blk_name[3];  // "80m  3.575 MHz"
 #endif
+#ifdef DT_PORT_EXT
+  const char *kp_hint;         // the number pad: what to type, in place of the frequency hint
+  const char *ext_txt;         // "EXT 5.0 ns" in the status bar while a port extension is on, else NULL
+#endif
   // about
   const char *version;
-#ifndef DT_V2
+#if !defined(DT_V2) || defined(DT_LITEVNA)
   const char *build;           // "2026-12-15 20:07" (UTC), or NULL: what tells one build from another
 #endif
 } dt_model_t;
@@ -284,6 +316,17 @@ int dt_vf_key_at(int x, int y);
 #define DT_KEY_DOWN   "\x01"
 #define DT_KEY_UP     "\x02"
 #define DT_LIST_ROW_H (DT_SMALL ? 30 : 38)
+#ifdef DT_LITEVNA
+// FPV channel table geometry: best channels, band letters, 5 x 8 cells, one line of key
+#define DT_CH_HEAD_H  52
+#define DT_CH_COLS_Y  (DT_STATUS_H + DT_CH_HEAD_H)
+#define DT_CH_GRID_Y  (DT_CH_COLS_Y + 20)
+#define DT_CH_PITCH   ((DT_KEYS_Y - 22 - DT_CH_GRID_Y) / 8)
+#define DT_CH_X0      19                  // a narrow column with the channel numbers sits to the left
+#define DT_CH_COLW    60
+// Cell under a touch: band * 8 + channel, or -1
+int dt_chan_at(int x, int y);
+#endif
 // Which soft key a touch at x falls on (0..3), given the model's key layout
 // Star rating for a band's best SWR: 5 at 1.2 or lower, 4 to 1.5, 3 to 2.0,
 // 2 to 2.5, 1 to 3.0, 0 above 3

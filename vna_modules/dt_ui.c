@@ -49,7 +49,11 @@ void lcd_set_flip(bool flip);
 
 enum { V_MENU, V_CHECK, V_MULTI, V_GROUPS, V_BANDS, V_CAL_SETUP, V_CAL_STEP, V_CAL_DONE, V_SETTINGS, V_ABOUT, V_SAVED, V_TUNE, V_KEYPAD, V_CHART, V_CABLE, V_HELP, V_CABLE_TBL, V_COAXT, V_ADV,
        V_CUSTOM,     // V_CUSTOM: BANDS > Custom range (only with DT_CUSTOM_RANGE)
-       V_FILTER, V_CHOKE };   // Filter Check and Choke Check on PORT 2 (only with DT_S21)
+       V_FILTER, V_CHOKE      // Filter Check and Choke Check on PORT 2 (only with DT_S21)
+#ifdef DT_BAND_RC_FIRST
+       , V_CHAN               // FPV 5.8 GHz channels (LiteVNA 64: FPV 5.8G bands)
+#endif
+};
 
 // Main menu entries
 // Cable Check coax types: velocity factor (typical; foam and solid versions differ)
@@ -141,8 +145,13 @@ enum { S_THEME, S_BRIGHT, S_SCREEN, S_JOG, S_TOUCH, S_REF, S_ITU, S_ABOUT, S_COU
 // stays inside M.items[].
 enum { S_THEME, S_JOG, S_TOUCH, S_REF, S_ITU, S_ABOUT, S_COUNT, S_BRIGHT = S_COUNT, S_SCREEN, S_GEN, S_BACKUP, S_RESTORE, S_DFU };
 #elif defined(DT_LITEVNA)
-// LiteVNA 64: V2_2's entries, plus a dimmable backlight (lv_backlight in LITEVNA64/board.c).
-enum { S_THEME, S_BRIGHT, S_SCREEN, S_JOG, S_TOUCH, S_REF, S_ITU, S_DFU, S_ABOUT, S_COUNT, S_GEN = S_COUNT, S_BACKUP, S_RESTORE };
+// LiteVNA 64: V2_2's entries, plus a dimmable backlight (lv_backlight in LITEVNA64/board.c),
+// the microSD slot (LITEVNA64/sd.c) and the port extension (DT_PORT_EXT).
+#ifdef DT_PORT_EXT
+enum { S_THEME, S_BRIGHT, S_SCREEN, S_JOG, S_TOUCH, S_REF, S_ITU, S_EXT, S_BACKUP, S_RESTORE, S_DFU, S_ABOUT, S_COUNT, S_GEN = S_COUNT };
+#else
+enum { S_THEME, S_BRIGHT, S_SCREEN, S_JOG, S_TOUCH, S_REF, S_ITU, S_BACKUP, S_RESTORE, S_DFU, S_ABOUT, S_COUNT, S_GEN = S_COUNT };
+#endif
 #elif defined(DT_V2)
 // V2_2: no dimmable backlight, no SD card, no H4 generator chip: those entries
 // sit past S_COUNT, so they are never listed (their code stays as is). They
@@ -181,12 +190,22 @@ static const dt_calrange_t dt_cal_ranges[] = {
   {"1-3 GHz",   "1\x83" "3 GHz",       1000000000U, 3000000000U, 3},   // 23cm, ADS-B, 2.4 GHz
 #ifdef DT_FREQ64
   {"3-6.3 GHz", "3\x83" "6.3 GHz",     3000000000ULL, 6300000000ULL, 4},   // 5 GHz Wi-Fi and the top of the LiteVNA 64
+#ifdef DT_CAL_EVERYTHING
+  {"EVERYTHING", "1.5\x83" "1000 MHz", 1500000, 1000000000, 5},    // the rough one (slot 5: a band's until it is calibrated)
+#endif
 #endif
 #endif
 #endif
 };
 #ifdef DT_FREQ64
+#ifdef DT_CAL_EVERYTHING
+#define DT_CAL_PRESETS 6
+#define DT_CAL_WIDE    5                       // the accurate ranges: HF ALL to 3-6.3 GHz
+#define DT_CAL_SEL_BAND DT_CAL_PRESETS
+#define DT_CAL_EXACT(range) ((range) >= DT_CAL_WIDE)
+#else
 #define DT_CAL_PRESETS 5
+#endif
 #else
 #define DT_CAL_PRESETS 4
 #endif
@@ -213,15 +232,25 @@ static const dt_calrange_t dt_cal_ranges[] = {
 #define DT_CAL_EXACT(range) ((range) == DT_CAL_PRESETS)
 #endif
 
+#ifdef DT_LITEVNA
+#define DT_SCAN_GROUPS   // SCAN opens a list of the groups first (the LiteVNA 64 build only)
+#endif
 static const struct { const char *name, *span; uint8_t first, count; } dt_groups[] = {
   {"HF",             "160m\x83" "10m",   DT_BAND_HF_FIRST,   DT_BAND_VU_FIRST - DT_BAND_HF_FIRST},
   {"VHF / UHF",      "6m\x83" "23cm",    DT_BAND_VU_FIRST,   DT_BAND_LORA_FIRST - DT_BAND_VU_FIRST},
   {"LoRa / ISM",     "433 \x80 868 \x80 915", DT_BAND_LORA_FIRST, DT_BAND_SVC_FIRST - DT_BAND_LORA_FIRST},
 #ifdef DT_BAND_MW_FIRST
   {"Other services", "Air \x80 Marine \x80 GMRS \x80 CB", DT_BAND_SVC_FIRST, DT_BAND_MW_FIRST - DT_BAND_SVC_FIRST},
+#ifdef DT_BAND_RC_FIRST
+  {"Microwave",      "13cm \x83 5.8 GHz", DT_BAND_MW_FIRST, DT_BAND_RC_FIRST - DT_BAND_MW_FIRST},
+  {"RC / FPV",       "433 \x83 5.8 GHz",  DT_BAND_RC_FIRST, DT_BAND_COUNT - DT_BAND_RC_FIRST},
+};
+#define DT_GROUPS 6
+#else
   {"Microwave",      "13cm \x83 5.8 GHz", DT_BAND_MW_FIRST, DT_BAND_COUNT - DT_BAND_MW_FIRST},
 };
 #define DT_GROUPS 5
+#endif
 #else
   {"Other services", "Air \x80 Marine \x80 GMRS \x80 CB", DT_BAND_SVC_FIRST, DT_BAND_COUNT - DT_BAND_SVC_FIRST},
 };
@@ -241,6 +270,9 @@ static struct {
   dt_result_t res;
   // multi-band scan
   uint8_t multi_group, multi_busy, multi_n;
+#ifdef DT_SCAN_GROUPS
+  uint8_t scan_pick;                   // V_GROUPS lists the groups for the multi-band scan: 1 from the menu, 2 from the scan
+#endif
   uint8_t multi_state[DT_MULTI_MAX];   // 0 not scanned, 1 measured, 2 no calibration, 3 scanning
   float   multi_swr[DT_MULTI_MAX];
   freq_t  multi_f[DT_MULTI_MAX];
@@ -280,6 +312,9 @@ static struct {
   float tune_swr, tune_r, tune_x, tune_best;
   // frequency keypad (Tune Mode, and Antenna Check's TARGET)
   char kp[DT_KP_LEN + 1];
+#ifdef DT_PORT_EXT
+  uint8_t kp_ext;                      // the keypad types the port extension (Settings), not a frequency
+#endif
   uint8_t kp_target;                   // the keypad was opened from Antenna Check, to type the TARGET (issue #68);
                                        // 2 and 3: from Custom range, for its start and its end
   const char *kp_err;
@@ -425,6 +460,9 @@ static void dt_go(uint8_t view, uint8_t sel) {
   }
 #endif
   U.cab_pick = 0;
+#ifdef DT_SCAN_GROUPS
+  if (view != V_GROUPS) U.scan_pick = 0;
+#endif
   U.vf_edit = 0;
   U.about_taps = 0;
   U.cal_armed = 0;
@@ -436,8 +474,64 @@ static void dt_go(uint8_t view, uint8_t sel) {
   U.sel = sel;
   U.dirty = true;
 }
+#ifdef DT_SCAN_GROUPS
+// The list of the groups of bands, before a multi-band scan (from = 1 the menu, 2 the scan screen)
+static void dt_scan_groups(uint8_t from) {
+  dt_go(V_GROUPS, U.multi_group < DT_GROUPS ? U.multi_group : 0);
+  U.scan_pick = from;
+}
+#endif
+
+#ifdef DT_BAND_RC_FIRST
+// FPV 5.8 GHz video channels (MHz): bands A, B, E, F and R (Raceband). Opened from Antenna Check on
+// FPV 5.8G and FPV 5.8G EU; a channel sets the TARGET. Green: 5725 to 5875 MHz, the part that is legal in the EU.
+static const uint16_t dt_fpv_ch[5][8] = {
+  {5865, 5845, 5825, 5805, 5785, 5765, 5745, 5725},   // A
+  {5733, 5752, 5771, 5790, 5809, 5828, 5847, 5866},   // B
+  {5705, 5685, 5665, 5645, 5885, 5905, 5925, 5945},   // E
+  {5740, 5760, 5780, 5800, 5820, 5840, 5860, 5880},   // F
+  {5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917},   // R
+};
+static const char dt_fpv_letter[5] = {'A', 'B', 'E', 'F', 'R'};
+#define DT_BAND_FPV58 (DT_BAND_RC_FIRST + 5)
+#define dt_is_fpv58(b) ((b) == DT_BAND_FPV58 || (b) == DT_BAND_FPV58 + 1)
+#define dt_fpv_eu(f)  ((f) >= 5725 && (f) <= 5875)
+static char dt_chan_near[16];
+static uint8_t dt_ch_pick = 0xFF;                        // the channel picked last (band * 8 + index) and the TARGET it set:
+static freq_t dt_ch_pick_f;                              // two channels can share a frequency (F8 and R7: 5880)
+// The channel the TARGET is on (band * 8 + index): the one picked, if the target is still where that put it,
+// else the closest one within 3 MHz (the first of equal ones); -1 if none
+static int dt_fpv_nearest_idx(freq_t f) {
+  if (dt_ch_pick < 40 && f == dt_ch_pick_f) return dt_ch_pick;
+  int best_i = -1;
+  freq_t best = 3000001;
+  for (int i = 0; i < 40; i++) {
+    freq_t c = (freq_t)dt_fpv_ch[i / 8][i % 8] * 1000000, d = f > c ? f - c : c - f;
+    if (d < best) { best = d; best_i = i; }
+  }
+  return best_i;
+}
+static const char *dt_fpv_nearest(freq_t f) {            // "R5" for the CHANNEL row ("near R5" if the target is off it), or NULL
+  int i = dt_fpv_nearest_idx(f);
+  if (i < 0) return NULL;
+  freq_t c = (freq_t)dt_fpv_ch[i / 8][i % 8] * 1000000;
+  char *p = dt_chan_near;
+  if (f != c) { strcpy(p, "near "); p += 5; }
+  *p++ = dt_fpv_letter[i / 8]; *p++ = (char)('1' + i % 8); *p = 0;
+  return dt_chan_near;
+}
+static void dt_chan_open(void) {
+  int i = dt_fpv_nearest_idx(dt_target_freq);
+  dt_go(V_CHAN, i >= 0 ? (uint8_t)i : 0);
+}
+#else
+#define dt_is_fpv58(b) 0
+#endif
 
 static void dt_save_config(void) { config_save(); }
+#ifdef DT_PORT_EXT
+static const char *dt_ext_text(char *b, uint32_t ps);
+#endif
 
 static void dt_set_keys(const char *a, const char *b, const char *c, const char *d) {
   M.keys[0] = a; M.keys[1] = b; M.keys[2] = c; M.keys[3] = d; M.keys[4] = NULL;
@@ -499,7 +593,12 @@ _Static_assert(DT_RESULTS_SIZE <= sizeof spi_buffer, "spi_buffer holds the page 
 // It takes the second for the end of the saved list, so it shows the results before that one.
 #define DT_BAND_CFG_CUSTOM   31
 #define DT_SAVED_BAND_CUSTOM 0xFE
+#ifdef DT_BAND_RC_FIRST
+// The power-on band has five bits: bands from index 30 up (the RC / FPV group) are not remembered
+#define dt_band_cfg(b)       ((b) == DT_BAND_CUSTOM ? DT_BAND_CFG_CUSTOM : (b) + 1 < DT_BAND_CFG_CUSTOM ? (b) + 1 : 0)
+#else
 #define dt_band_cfg(b)       ((b) == DT_BAND_CUSTOM ? DT_BAND_CFG_CUSTOM : (b) + 1)
+#endif
 #define dt_saved_band(b)     ((b) == DT_BAND_CUSTOM ? DT_SAVED_BAND_CUSTOM : (b))
 #define dt_saved_index(r)    ((r)->band == DT_SAVED_BAND_CUSTOM ? DT_BAND_CUSTOM : (r)->band)
 #define dt_saved_band_ok(r)  ((r)->band < DT_BAND_COUNT || (r)->band == DT_SAVED_BAND_CUSTOM)
@@ -620,6 +719,19 @@ static int dt_saved_add(void) {
   return k;
 }
 
+#ifdef DT_LITEVNA
+// The saved curve's SWR at f, read off its points; 0 when f is outside what it swept or the point is off scale
+static float dt_saved_swr_at(const dt_saved_t *r, dt_hz_t f) {
+  if (r->curve_n < 2 || r->f1 <= r->f0 || f < r->f0 || f > r->f1) return 0;
+  float pos = (float)(f - r->f0) / (float)(r->f1 - r->f0) * (r->curve_n - 1);
+  int i = (int)pos;
+  if (i >= r->curve_n - 1) i = r->curve_n - 2;
+  float fr = pos - i;
+  if (r->curve[i] == 65535 || r->curve[i + 1] == 65535) return 0;
+  return (r->curve[i] * (1.0f - fr) + r->curve[i + 1] * fr) / 100.0f;
+}
+#endif
+
 // "1.20 · 14.050" for a record (MHz, like the multi-band scan)
 static void dt_saved_text(char *t, const dt_saved_t *r) {
   if (r->swr100 >= 999) { strcpy(t, "HIGH"); return; }
@@ -685,7 +797,13 @@ static const char *dt_help_text(uint8_t view) {
 #endif
                           "#TRIMMING\nSHORTEN: the dip is below your target, so the antenna is too long. LENGTHEN: it is too short.\n"
                           "#KEYS\nThe arrows step bands, BAND opens the list, SAVE keeps the result to compare later.";
-  case V_MULTI:    return "#MULTI-BAND SCAN\nSweeps every band of a group, one at a time, and shows the best SWR and its frequency in each. Good for fan dipoles, EFHWs and verticals.\nGROUP picks HF, VHF/UHF, LoRa or other services. Select a band to open it in Antenna Check.";
+  case V_MULTI:    return "#MULTI-BAND SCAN\nSweeps every band of a group, one at a time, and shows the best SWR and its frequency in each. Good for fan dipoles, EFHWs and verticals.\n"
+#ifdef DT_SCAN_GROUPS
+                          "GROUP lists the groups of bands to scan. Select a band to open it in Antenna Check.";
+#else
+                          "GROUP picks HF, VHF/UHF, LoRa or other services. Select a band to open it in Antenna Check.";
+#endif
+
   case V_COAXT:    return "#COAX TEST\nMeasures a cable's impedance (Z0) and, if you know its real length, its velocity factor (VF). Handy for unmarked coax and home-made lines.\n"
                           "Measure with the far end open, then shorted: Z0 = square root of (Z open x Z short), so it needs no length or VF. Needs the HF calibration (and VHF/UHF for short cables).\n"
                           "USE VF saves the measured VF as Cable Check's custom VF.";
@@ -765,6 +883,11 @@ static void __attribute__((noinline)) dt_res_find(int k) {
   dt_at_freq(M.res_f, &M.res_swr, &M.res_r, &x);              // the nearest point's
 }
 #endif
+#ifdef DT_SCAN_BEGIN        // the port lets a touch or press stop the scan, and says so
+#define DT_SCANNING_NOTE "Scanning, one band at a time. Touch or press to stop."
+#else
+#define DT_SCANNING_NOTE "Scanning, one band at a time..."
+#endif
 static void dt_build_model(void) {
   memset(&M, 0, sizeof M);
   M.theme = DT_THEME_IDX;
@@ -773,6 +896,13 @@ static void dt_build_model(void) {
   M.sel = U.sel;
   M.z75 = (DT_CFG_FLAGS & DT_FLAG_Z75) != 0;
   M.help = dt_help_text(U.view) != NULL;
+#ifdef DT_PORT_EXT
+  { static char et[16];                            // on every screen that shows S11, so no one reads shifted values unawares
+    uint32_t ps = dt_ext_get();
+    bool s11 = U.view != V_CAL_SETUP && U.view != V_CAL_STEP && U.view != V_CAL_DONE && U.view != V_CABLE && U.view != V_CABLE_TBL &&
+               U.view != V_COAXT && U.view != V_FILTER && U.view != V_CHOKE && !(U.view == V_CHART && U.chart == DT_CHART_LOSS);
+    if (ps && s11) { char *p = dt_cat(et, "EXT "); p = dt_fmt_fixed(p, ps / 1000.0f, 1); dt_cat(p, " ns"); M.ext_txt = et; } }
+#endif
   switch (U.view) {
   case V_HELP:
     M.screen = DT_SCR_HELP; M.title = "HELP";
@@ -855,15 +985,32 @@ static void dt_build_model(void) {
       M.title = title;
       strcpy(lbl, "was "); dt_saved_text(lbl + 4, ref);
       M.ref_curve = ref->curve; M.ref_n = ref->curve_n; M.ref_f0 = ref->f0; M.ref_f1 = ref->f1; M.ref_label = lbl;
+#ifdef DT_LITEVNA
+      M.ref_best = ref->swr100 / 100.0f; M.ref_f_dip = ref->f_dip;
+#endif
     }
     M.f0 = frequency0; M.f1 = frequency1;
     M.target = dt_target_freq ? dt_target_freq : get_sweep_frequency(ST_CENTER);
     M.mode = dt_band >= 0 ? dt_mode_name(dt_mode) : NULL;
+#ifdef DT_BAND_RC_FIRST
+    if (dt_is_fpv58(dt_band)) {                     // the mode snaps to nothing here: the row picks a video channel
+      const char *ch = dt_fpv_nearest(dt_target_freq);
+      M.mode_label = DT_SMALL ? "CHANNEL" : "CHANNEL (TAP OR PUSH)"; M.mode = ch ? ch : "pick one";
+    }
+#endif
     if (dt_band >= 0) { M.band_lo = dt_band_lo(dt_band); M.band_hi = dt_band_hi(dt_band); }
     if (U.have) {
       M.flags = U.res.flags; M.swr = U.res.swr; M.r = U.res.r; M.x = U.res.x;
       M.f_dip = U.res.f_dip; M.bw = U.res.bw_hi - U.res.bw_lo;
       dt_at_freq(M.target, &M.t_swr, &M.t_r, &M.t_x);
+#ifdef DT_LITEVNA
+      if (ref) {                                   // which of the two is better where you will operate
+        M.ref_t_swr = dt_saved_swr_at(ref, M.target);
+        if (M.ref_t_swr > 0 && (U.res.flags & DTM_VALID) && !(U.res.flags & DTM_OPEN))
+          M.ref_cmp = M.t_swr < M.ref_t_swr - 0.05f ? 1 : M.t_swr > M.ref_t_swr + 0.05f ? -1 : 0;
+        else M.ref_t_swr = 0;
+      }
+#endif
       // Stars rate the SWR at the target: that's where you'll operate
       if ((U.res.flags & DTM_VALID) && !(U.res.flags & DTM_OPEN) && !M.uncal && M.cal != 2) M.stars = dt_stars(M.t_swr);   // no stars for rough readings (none or a starter)
       if (M.band_hi > M.band_lo) { M.swr_edge_lo = dt_swr_at_freq(M.band_lo); M.swr_edge_hi = dt_swr_at_freq(M.band_hi); }
@@ -903,16 +1050,52 @@ static void dt_build_model(void) {
       }
     }
     M.n_items = U.multi_n;
-    M.note = U.multi_busy ? "Scanning, one band at a time..." :
+    M.note = U.multi_busy ? DT_SCANNING_NOTE :
+#ifdef DT_SCAN_GROUPS
+             "Best SWR and its frequency in MHz. Select a band to tune it. GROUP lists the groups of bands.";
+#else
              "Best SWR and its frequency in MHz. Select a band to tune it. GROUP picks HF, VHF/UHF, LoRa or other.";
+#endif
     dt_set_keys("MENU", "GROUP", "SCAN", "OPEN");
     break;
   }
+#ifdef DT_BAND_RC_FIRST
+  case V_CHAN:
+    M.screen = DT_SCR_CHANNELS; M.title = "FPV CHANNELS";
+    M.ch_mhz = dt_fpv_ch;
+    M.ch_sel = U.sel;
+    { int t = dt_fpv_nearest_idx(dt_target_freq);
+      M.ch_target = t >= 0 ? (uint8_t)t : 255; }
+    for (int i = 0; i < 40; i++) {                   // the SWR the last sweep shows at each channel
+      freq_t f = (freq_t)dt_fpv_ch[i / 8][i % 8] * 1000000;
+      M.ch_swr[i / 8][i % 8] = 0;
+      if (dt_cal_ok() && f >= frequency0 && f <= frequency1) {
+        float s, r, x;
+        dt_at_freq(f, &s, &r, &x);
+        M.ch_swr[i / 8][i % 8] = s > 0 ? s : 0;
+      }
+    }
+    M.cal = dt_cal_state();
+    M.band = dt_band >= 0 ? dt_bands[dt_band].name : NULL;
+    dt_set_keys("BACK", "UP", "DOWN", "SELECT");
+    break;
+#endif
   case V_GROUPS:
+#ifdef DT_SCAN_GROUPS
+    M.screen = DT_SCR_LIST; M.title = U.scan_pick ? "SCAN WHICH GROUP" : "BANDS";
+#else
     M.screen = DT_SCR_LIST; M.title = "BANDS";
+#endif
     for (int i = 0; i < DT_GROUPS; i++) { M.items[i].label = dt_groups[i].name; M.items[i].value = dt_groups[i].span; }
     M.n_items = DT_GROUPS;
     M.note = "Pick a group, then a band. Bands without a calibration go straight to the calibration steps.";
+#ifdef DT_SCAN_GROUPS
+    if (U.scan_pick) {
+      M.note = "Pick a group: every band in it is swept, one at a time, and the best SWR of each is listed.";
+      dt_set_keys("BACK", "UP", "DOWN", "SCAN");
+      break;
+    }
+#endif
 #ifdef DT_CUSTOM_RANGE
     { static char span[28];                        // "1234.567-1234.567 MHz"
       M.items[DT_GROUPS].label = "Custom range";
@@ -1080,12 +1263,20 @@ static void dt_build_model(void) {
     M.items[S_ITU].label = "ITU region";            M.items[S_ITU].value = dt_itu_name(dt_itu);
     { static const char *const gen[3] = {"Si5351", "MS5351", "SWC5351"};
       M.items[S_GEN].label = "Generator chip";      M.items[S_GEN].value = gen[config._band_mode < 3 ? config._band_mode : 0]; }
+#ifdef DT_PORT_EXT
+    { static char ext[28];
+      M.items[S_EXT].label = "Port extension";      M.items[S_EXT].value = dt_ext_text(ext, dt_ext_get());
+      M.items[S_EXT].value_warn = dt_ext_get() != 0; }
+#endif
     M.items[S_DFU].label = "Firmware update";       M.items[S_DFU].value = U.dfu_armed ? "press again" : "DFU mode";
     M.items[S_DFU].value_warn = U.dfu_armed;
     M.items[S_ABOUT].label = "About";
     M.n_items = S_COUNT;
     M.note = U.sel == S_BACKUP || U.sel == S_RESTORE
            ? "Calibrations go to the card's DIPSTICK folder, one file per slot. Restore puts them back."
+#ifdef DT_PORT_EXT
+           : U.sel == S_EXT ? "For a cable between the calibration plane and the antenna: SWR, Smith chart and R + jX are then shown at the cable's far end. Takes out its delay, not its loss."
+#endif
            : U.sel == S_GEN ? "Must match the H4's oscillator chip (most new ones are MS5351). Wrong = bad readings above 300 MHz."
            : U.sel == S_DFU ? "Press twice: the screen goes dark, ready for a new firmware over USB. Switch off and on to cancel."
            : U.sel == S_REF ? "75 " OHM " for TV coax and 75 " OHM " antennas. Calibrate with the usual 50 " OHM " LOAD."
@@ -1111,6 +1302,9 @@ static void dt_build_model(void) {
     M.version = dt_fv2_about[0] ? dt_fv2_about : DT_VERSION " \x80 " DT_FV2_NAME DT_FV2_VERSION;
 #elif defined(DT_LITEVNA)
     M.version = DT_VERSION " \x80 LiteVNA 64 port " DT_LITEVNA_VERSION;
+#ifdef DT_BUILD_DAY
+    M.build = DT_BUILD_DAY " " DT_BUILD_HM;            // the time compile.sh ran, in UTC
+#endif
 #elif defined(DT_V2)
 #if DT_SMALL
     M.version = DT_VERSION " \x80 V2_2 2.8\" port";
@@ -1404,16 +1598,29 @@ static void dt_build_model(void) {
     M.screen = DT_SCR_KEYPAD; M.title = U.kp_target ? "ENTER TARGET" : "ENTER FREQUENCY";
     M.kp_text = U.kp;
     M.kp_err = U.kp_err;
+#ifdef DT_PORT_EXT
+    if (U.kp_ext) {                                // Settings > Port extension: a delay or the cable's length
+      M.title = "PORT EXTENSION";
+      M.kp_hint = "Type a delay (NS) or the cable's length";
+      dt_set_keys("BACK", "OFF", "CABLE", "NS");
+      M.keys[4] = (DT_CFG_FLAGS & DT_FLAG_METRES) ? "M" : "FT";
+      break;
+    }
+#endif
     if (U.kp_target) dt_set_keys("BACK", "RESET", "kHz", "MHz");      // RESET: the target back to the MODE's frequency
     else             dt_set_keys("BACK", "kHz", "MHz", NULL);
 #ifdef DT_FREQ64
-    if (U.kp_target) { M.keys[3] = "GHz"; M.keys[4] = "MHz"; }       // microwave: type 5.8, press GHz (MHz stays the main key)
-    else             { M.keys[2] = "GHz"; M.keys[3] = "MHz"; }
+    // microwave: type 5.8, press GHz. In order kHz, MHz, GHz; MHz stays the highlighted (main) key
+    if (U.kp_target) { M.keys[3] = "MHz"; M.keys[4] = "GHz"; M.key_main = 3; }
+    else             { M.keys[2] = "MHz"; M.keys[3] = "GHz"; M.key_main = 2; }
 #endif
 #ifdef DT_CUSTOM_RANGE
     if (U.kp_target >= 2) {                        // Custom range: its start or its end
       M.title = U.kp_target == 2 ? "ENTER START" : "ENTER END";
       dt_set_keys("BACK", "kHz", "MHz", NULL);
+#ifdef DT_FREQ64
+      M.keys[2] = "MHz"; M.keys[3] = "GHz"; M.key_main = 2;   // microwave: type 4.6, press GHz
+#endif
     }
 #endif
     break;
@@ -1506,7 +1713,7 @@ static void dt_render(void) {
   // trace_index, but that shrinks with the point count: about 4 KB at 201.)
   // 8020 bytes on the H4; a 64-bit host (the simulator) has bigger primitives
   // (pointers), so it gets the same room for points and text
-  static uint32_t DT_CCM dt_gfx_mem[(8020 + (sizeof(void *) - 4) * 2 * 150) / 4];
+  static uint32_t DT_CCM dt_gfx_mem[(8020 + (DT_MAX_PRIMS - 150) * 20 + (sizeof(void *) - 4) * 2 * DT_MAX_PRIMS) / 4];
   DT_STEP("render v%d", U.view);
   dt_gfx_set_memory(dt_gfx_mem, sizeof dt_gfx_mem);
   dt_build_model();
@@ -1539,7 +1746,11 @@ bool dt_ui_draw(uint16_t redraw) {
     dt_sweep_fresh = false;
     dt_analyze(&U.res);
     U.have = true;
+#ifdef DT_BAND_RC_FIRST
+    if (U.view == V_CHECK || U.view == V_CHART || U.view == V_CHAN) U.dirty = true;
+#else
     if (U.view == V_CHECK || U.view == V_CHART) U.dirty = true;
+#endif
     // Save the band picked with the arrows once it has stayed for 5 s, so
     // stepping through several bands is one flash write, not one per press
     if (U.band_save && dt_band >= 0 && chVTGetSystemTimeX() - U.band_time >= MS2ST(5000)) {
@@ -1937,7 +2148,9 @@ static void dt_cal_clear(void) {
   if (!U.clr_armed) { U.clr_armed = 1; return; }
   U.clr_armed = 0;
   caldata_clear(sl);
+#ifndef DT_V2
   dt_install_starters();
+#endif
   if (dt_band >= 0) dt_select_band(dt_band);       // what was in use may be the one just removed
   else { int any = dt_any_cal_slot(); if (any >= 0) load_properties(any); else cal_status &= ~CALSTAT_APPLY; }
   U.have = false;
@@ -2000,7 +2213,13 @@ static void dt_cable_losses(void) {
   }
 }
 
+#ifdef DT_PORT_EXT
+static void dt_cable_measure_run(void);
+static void dt_cable_measure(void) { dt_ext_hold = true; dt_cable_measure_run(); dt_ext_hold = false; }   // the cable itself, not minus an extension
+static void dt_cable_measure_run(void) {
+#else
 static void dt_cable_measure(void) {
+#endif
   int sa = dt_cal_slot_for(3000000, 28000000), sb = dt_cal_slot_for(50000000, 200000000);
   int sc = dt_cal_slot_for(860000000, 930000000);
   if (sc == sa || sc == sb) sc = -1;              // already swept
@@ -2180,12 +2399,20 @@ static void dt_vf_nudge(int dir) {
   U.dirty = true;
 }
 
+#ifndef DT_SCAN_BEGIN       // a port can let a touch or press stop the multi-band scan (LiteVNA 64 does)
+#define DT_SCAN_BEGIN()   ((void)0)
+#define DT_SCAN_STOPPED() 0
+#define DT_SCAN_END()     ((void)0)
+#define DT_SCAN_TAKEN(x, y) 0
+#endif
 static void dt_multi_scan(void) {
   int first = dt_groups[U.multi_group].first;
   int loaded = -1;
   dt_multi_reset();
   U.multi_busy = 1;
+  DT_SCAN_BEGIN();
   for (int i = 0; i < U.multi_n; i++) {
+    if (DT_SCAN_STOPPED()) break;                    // a touch or press: the rest is not scanned
     int b = first + i, slot = dt_band_cal_slot(b);
     if (slot < 0) { U.multi_state[i] = 2; continue; }
     U.multi_state[i] = 3;
@@ -2197,6 +2424,7 @@ static void dt_multi_scan(void) {
     if (slot != loaded) { load_properties(slot); loaded = slot; }
 #endif
     dt_sweep_now(dt_band_lo(b), dt_band_hi(b), 51);
+    if (DT_SCAN_STOPPED()) { U.multi_state[i] = 0; break; }   // cut short: no reading for this band
 #ifdef DT_DEEPVNA
     if (!dt_sweep_fresh) { U.multi_state[i] = 4; continue; }
 #endif
@@ -2210,6 +2438,7 @@ static void dt_multi_scan(void) {
     U.multi_f[i] = getFrequency(imin);
     U.multi_state[i] = 1;
   }
+  DT_SCAN_END();
   U.multi_busy = 0;
   last_button = 0;
   // Back to the band in use, if any, so Antenna Check carries on where it was
@@ -2403,6 +2632,11 @@ static void dt_filter_measure(void) {
                 U.fl.type == DT_FILT_HIGH ? bl >= U.fl.f_lo :
                 U.fl.type == DT_FILT_NOTCH ? bh >= U.fl.f_lo && bl <= U.fl.f_hi :
                                              bl >= U.fl.f_lo && bh <= U.fl.f_hi;
+#ifdef DT_LITEVNA
+  // Not all of the band is inside, but some of it is: 2, "partly" (a 433 MHz filter on 70cm, 430 to 440)
+  if (!U.fl_inside && (U.fl.type == DT_FILT_LOW || U.fl.type == DT_FILT_HIGH || U.fl.type == DT_FILT_BAND))
+    if (U.fl.type == DT_FILT_LOW ? bl < U.fl.f_hi : U.fl.type == DT_FILT_HIGH ? bh > U.fl.f_lo : bh >= U.fl.f_lo && bl <= U.fl.f_hi) U.fl_inside = 2;
+#endif
   U.fl_busy = 0; U.fl_state = 1; U.fl_bl = bl; U.fl_bh = bh;
   last_button = 0;
   dt_select_band(dt_band);                         // the band again as Antenna Check has it
@@ -2532,10 +2766,17 @@ static int dt_list_len(void) {
     case V_CHOKE:     return U.multi_n;
 #endif
 #ifdef DT_CUSTOM_RANGE
+#ifdef DT_SCAN_GROUPS
+    case V_GROUPS:    return DT_GROUPS + (U.scan_pick ? 0 : 1);   // and Custom range, not for a scan
+#else
     case V_GROUPS:    return DT_GROUPS + 1;        // and Custom range
+#endif
     case V_CUSTOM:    return 3;
 #else
     case V_GROUPS:    return DT_GROUPS;
+#endif
+#ifdef DT_BAND_RC_FIRST
+    case V_CHAN:      return 40;                   // the cells of the channel table
 #endif
     case V_BANDS:     return dt_groups[U.group].count;
     case V_CAL_SETUP: return dt_band >= 0 ? DT_CAL_PRESETS + 1 : DT_CAL_PRESETS;
@@ -2569,7 +2810,14 @@ static void dt_cx_restore(void) {
 static void dt_cx_open(void) {
   U.cx_busy = 1; U.cx_err = 0;
   dt_render();
-  if (dt_coaxtest_open(&U.cx) < 0 || !(U.cx.flags & DT_CABLE_VALID)) U.cx_err = DT_CX_NOCAL;
+#ifdef DT_PORT_EXT
+  dt_ext_hold = true;
+#endif
+  int cx_rc = dt_coaxtest_open(&U.cx);
+#ifdef DT_PORT_EXT
+  dt_ext_hold = false;
+#endif
+  if (cx_rc < 0 || !(U.cx.flags & DT_CABLE_VALID)) U.cx_err = DT_CX_NOCAL;
   else if (U.cx.flags & DT_CABLE_LOADED) U.cx_err = DT_CX_LOADED;
   else if (U.cx.flags & DT_CABLE_ALIAS) U.cx_err = DT_CX_LONG;
   else if (U.cx.flags & DT_CABLE_SHORT) U.cx_err = DT_CX_SHORTED;
@@ -2580,7 +2828,13 @@ static void dt_cx_short(void) {
   U.cx_busy = 1; U.cx_err = 0;
   dt_render();
   dt_cable_t c;
+#ifdef DT_PORT_EXT
+  dt_ext_hold = true;
+#endif
   float z = dt_coaxtest_z0(&c);
+#ifdef DT_PORT_EXT
+  dt_ext_hold = false;
+#endif
 #ifdef DT_DEEPVNA
   if (!(z > 0) || !isfinite(z)) U.cx_err = DT_CX_NOSHORT;
 #else
@@ -2621,7 +2875,18 @@ static void dt_back(void) {
     case V_MENU:      if (dt_band >= 0) dt_open_check(); else dt_go(V_GROUPS, 0); break;
     case V_CHECK:     dt_go(V_MENU, M_CHECK); break;
     case V_MULTI:     dt_go(V_MENU, M_MULTI); break;
+#ifdef DT_BAND_RC_FIRST
+    case V_CHAN:      dt_go(V_CHECK, 0); break;
+#endif
+#ifdef DT_SCAN_GROUPS
+    case V_GROUPS:
+      if (U.scan_pick == 2) dt_go(V_MULTI, 0);
+      else if (U.scan_pick) dt_go(V_MENU, M_MULTI);
+      else dt_go(dt_band >= 0 ? V_CHECK : V_MENU, 0);
+      break;
+#else
     case V_GROUPS:    dt_go(dt_band >= 0 ? V_CHECK : V_MENU, 0); break;
+#endif
     case V_BANDS:     dt_go(V_GROUPS, U.group); break;
     case V_CAL_SETUP: dt_go(V_MENU, M_CAL); break;
     // An abandoned calibration: dt_cal_begin() cleared the one in use, so load the saved one
@@ -2645,6 +2910,9 @@ static void dt_back(void) {
     case V_SAVED:     dt_go(V_MENU, M_SAVED); break;
     case V_TUNE:      dt_go(V_MENU, M_TUNE); break;
     case V_KEYPAD:
+#ifdef DT_PORT_EXT
+      if (U.kp_ext) { dt_go(V_SETTINGS, S_EXT); break; }
+#endif
 #ifdef DT_CUSTOM_RANGE
       if (U.kp_target >= 2) { dt_go(V_CUSTOM, U.kp_target - 2); break; }
 #endif
@@ -2686,6 +2954,9 @@ static void dt_chart_open(int chart) {
 }
 
 static void dt_open_check(void) {
+#ifdef DT_LITEVNA                                  // the LiteVNA 64 for now, as the Tune band line (#381); the other models later
+  U.have = false;                                  // the old sweep's result is not this band's: wait for a new one
+#endif
   if (dt_band >= 0) dt_select_band(dt_band);       // reloads the best calibration for the band
   else dt_enter();
   dt_go(V_CHECK, 0);
@@ -2700,6 +2971,9 @@ static void dt_open_band(int b) {
       if (dt_band_lo(b) >= dt_cal_ranges[i].lo && dt_band_hi(b) <= dt_cal_ranges[i].hi) { sel = i; break; }
     dt_go(V_CAL_SETUP, sel);
   } else {
+#ifdef DT_LITEVNA
+    U.have = false;                                // best SWR, dip and width of the band swept before are not this band's
+#endif
     dt_select_band(b);
     dt_go(V_CHECK, 0);
   }
@@ -2721,7 +2995,12 @@ static int dt_band_step_target(int dir) {
   else if (dt_band < DT_BAND_SVC_FIRST) { first = DT_BAND_LORA_FIRST; end = DT_BAND_SVC_FIRST; }
 #ifdef DT_BAND_MW_FIRST
   else if (dt_band < DT_BAND_MW_FIRST)  { first = DT_BAND_SVC_FIRST;  end = DT_BAND_MW_FIRST; }
+#ifdef DT_BAND_RC_FIRST
+  else if (dt_band < DT_BAND_RC_FIRST)  { first = DT_BAND_MW_FIRST;   end = DT_BAND_RC_FIRST; }
+  else                                  { first = DT_BAND_RC_FIRST;   end = DT_BAND_COUNT; }
+#else
   else                                  { first = DT_BAND_MW_FIRST;   end = DT_BAND_COUNT; }
+#endif
 #else
   else                                  { first = DT_BAND_SVC_FIRST;  end = DT_BAND_COUNT; }
 #endif
@@ -2772,6 +3051,10 @@ static void dt_saved_compare(int i) {
 // buffers live in spi_buffer, so nothing is drawn while a file is open.
 //------------------------------------------------------------------------------
 #ifdef __USE_SD_CARD__
+#ifndef DT_SD_PROPS_OK    // a port with its own record layout (the LiteVNA 64) says what a valid slot is
+#define DT_SD_PROPS_OK(p) ((p)->magic == PROPERTIES_MAGIC && \
+                           dt_old_checksum((const uint32_t *)(p), sizeof(properties_t) - 4) == (p)->checksum)
+#endif
 static void dt_sd_name(char *n, int id) { strcpy(n, "DIPSTICK/SLOT0.CAL"); n[13] = '0' + id; }
 
 // Returns the number of slots written, or -1 with no card
@@ -2806,8 +3089,7 @@ static int dt_sd_restore(uint8_t mark) {
     bool ok = f_size(fs_file) == sizeof(properties_t) &&
               f_read(fs_file, &current_props, sizeof(properties_t), &r) == FR_OK && r == sizeof(properties_t);
     f_close(fs_file);
-    ok = ok && current_props.magic == PROPERTIES_MAGIC &&
-         dt_old_checksum((const uint32_t *)&current_props, sizeof(properties_t) - 4) == current_props.checksum &&
+    ok = ok && DT_SD_PROPS_OK(&current_props) &&
          (current_props._cal_status & CALSTAT_APPLY) && current_props._cal_sweep_points >= 2 &&
          current_props._cal_sweep_points <= SWEEP_POINTS_MAX;
     DT_LOG("sd restore %d: %s", id, ok ? "ok" : "skip");
@@ -2826,10 +3108,17 @@ static int dt_sd_backup(void) { return -1; }
 static int dt_sd_restore(uint8_t mark) { (void)mark; return -1; }
 #endif
 
+#ifndef DT_SD_HINT        // a port may add a word to the result line (at most DT_SD_HINT_LEN characters)
+#define DT_SD_HINT ""
+#define DT_SD_HINT_LEN 0
+#endif
 static void dt_sd_result(int n, const char *what) {
-  static char msg[16];
+  static char msg[16 + DT_SD_HINT_LEN];
   if (n < 0) { U.sd_msg = "no card"; return; }
   char *p = dt_fmt_uint(msg, n); strcpy(p, what);
+#if DT_SD_HINT_LEN
+  strcat(p, DT_SD_HINT);
+#endif
   U.sd_msg = msg;
 }
 
@@ -2875,11 +3164,17 @@ static void dt_tune_leave(void) {
 // Frequency keypad: digits and one decimal point, then kHz or MHz
 static void dt_kp_open(void) {
   U.kp[0] = 0; U.kp_err = NULL; U.kp_target = 0;
+#ifdef DT_PORT_EXT
+  U.kp_ext = 0;
+#endif
   dt_go(V_KEYPAD, 0);
 }
 // The same keypad from Antenna Check: the typed frequency becomes the TARGET (issue #68)
 static void dt_kp_open_target(void) {
   U.kp[0] = 0; U.kp_err = NULL; U.kp_target = 1;
+#ifdef DT_PORT_EXT
+  U.kp_ext = 0;
+#endif
   dt_go(V_KEYPAD, 0);
 }
 
@@ -2948,6 +3243,55 @@ static void dt_goto_freq(freq_t f) {
 }
 #endif
 
+#ifdef DT_PORT_EXT
+//------------------------------------------------------------------------------
+// Port extension (Settings): the delay of a cable or adapter between the calibration plane and
+// the antenna, taken out of S11. Typed as a delay (ns) or as the cable's length, which the coax
+// chosen in Cable Check (its velocity factor) turns into a delay.
+//------------------------------------------------------------------------------
+#define DT_EXT_MAX_PS 100000u                       // 100 ns: 20 m of 0.66 coax
+static float dt_ext_vf(void) { return dt_vf_on() ? dt_vf_hh() / 100.0f : dt_coax[DT_COAX_IDX].vf; }
+static void dt_ext_changed(void) {
+  dt_save_config();
+  dt_sweep_fresh = false; U.have = false;           // what was measured is not what is shown now
+}
+static void dt_kp_open_ext(void) {
+  U.kp[0] = 0; U.kp_err = NULL; U.kp_target = 0; U.kp_ext = 1;
+  dt_go(V_KEYPAD, 0);
+}
+// Cable Check's reading of the cable (open at the far end) as the extension: one way is half the round trip
+static bool dt_ext_cable_ok(void) {
+  return (U.cab.flags & DT_CABLE_VALID) && !(U.cab.flags & DT_CABLE_LOADED) && !(U.cab.flags & DT_CABLE_ALIAS) && U.cab.delay > 0;
+}
+// unit: 0 ns, 1 the cable's length (feet or metres, as Cable Check shows them), 2 off, 3 Cable Check's reading
+static void dt_ext_enter(int unit) {
+  float ps;
+  if (unit == 2) ps = 0;
+  else if (unit == 3) {
+    if (!dt_ext_cable_ok()) { U.kp_err = "Run Cable Check on this cable first"; U.dirty = true; return; }
+    ps = U.cab.delay * 0.5e12f;
+  } else {
+    if (!U.kp[0]) { dt_go(V_SETTINGS, S_EXT); return; }       // nothing typed: back unchanged
+    float v = (float)dt_kp_value(1000) * 0.001f;               // what was typed (dt_kp_value gives it x 1000)
+    if (unit == 0) ps = v * 1000.0f;
+    else ps = v * ((DT_CFG_FLAGS & DT_FLAG_METRES) ? 1.0f : 0.3048f) * (1e12f / 299792458.0f) / dt_ext_vf();
+  }
+  if (!(ps <= (float)DT_EXT_MAX_PS)) { U.kp_err = "Too long: 100 ns (20 m) at most"; U.dirty = true; return; }
+  dt_ext_set((uint32_t)(ps + 0.5f));
+  dt_ext_changed();
+  dt_go(V_SETTINGS, S_EXT);
+}
+// "5.0 ns, 1.0 m": the delay, and the length of the coax chosen in Cable Check that has it
+static const char *dt_ext_text(char *b, uint32_t ps) {
+  if (!ps) return "off";
+  char *p = dt_fmt_fixed(b, ps / 1000.0f, 1); p = dt_cat(p, " ns, ");
+  bool ft = !(DT_CFG_FLAGS & DT_FLAG_METRES);
+  float len = ps * 1e-12f * 299792458.0f * dt_ext_vf() * (ft ? 3.28084f : 1.0f);
+  p = dt_fmt_fixed(p, len, len < 10 ? 2 : 1); dt_cat(p, ft ? " ft" : " m");
+  return b;
+}
+#endif
+
 static void dt_kp_enter(uint32_t unit) {
   freq_t f = dt_kp_value(unit);
 #ifdef DT_CUSTOM_RANGE
@@ -3010,6 +3354,9 @@ static void dt_custom_open(void) {
 }
 static void dt_kp_open_custom(uint8_t row) {       // 0 the start, 1 the end
   U.kp[0] = 0; U.kp_err = NULL; U.kp_target = (uint8_t)(2 + row);
+#ifdef DT_PORT_EXT
+  U.kp_ext = 0;
+#endif
   dt_go(V_KEYPAD, 0);
 }
 static void dt_custom_use(void) {
@@ -3032,7 +3379,10 @@ static void dt_touch_wait_up(void) {
 // (stuck, or squeezed by its case) no longer freezes the screen, and the jog keeps working
 // (suggested by Specter242, pull request #37).
 #define DT_TOUCH_WAIT_TICKS 200   // x 10 ms
+static void dt_touch(int lx, int ly);
 static void dt_touch_wait_up_or_cmd(void) {
+  { int tx, ty;                  // the tap that stopped the multi-band scan: carried out now (see dipstick.c)
+    while (DT_SCAN_TAKEN(&tx, &ty)) dt_touch(tx, ty); }
   for (int t = 0; t < DT_TOUCH_WAIT_TICKS && touch_check() != EVT_TOUCH_NONE && !dt_console_waiting(); t++)
     chThdSleepMilliseconds(10);
 }
@@ -3052,7 +3402,11 @@ static void dt_select(void) {
   case V_MENU:
     switch (U.sel) {
       case M_CHECK:    if (dt_band >= 0) dt_open_check(); else dt_go(V_GROUPS, 0); break;
+#ifdef DT_SCAN_GROUPS
+      case M_MULTI:    dt_scan_groups(1); break;
+#else
       case M_MULTI:    dt_multi_reset(); dt_go(V_MULTI, 0); dt_multi_scan(); break;
+#endif
       case M_TUNE:     dt_tune_open(); break;
       case M_CABLE:    dt_go(V_CABLE, 0); break;
       case M_SAVED:    U.del_armed = 0; { int n = dt_saved_count(); dt_go(V_SAVED, n ? n - 1 : 0); } break;
@@ -3096,6 +3450,13 @@ static void dt_select(void) {
     break;
 #endif
   case V_GROUPS: {
+#ifdef DT_SCAN_GROUPS
+    if (U.scan_pick) {                             // scan this group
+      U.multi_group = U.sel;
+      dt_multi_reset(); dt_go(V_MULTI, 0); dt_multi_scan();
+      break;
+    }
+#endif
 #ifdef DT_CUSTOM_RANGE
     if (U.sel == DT_GROUPS) { dt_custom_open(); break; }
 #endif
@@ -3107,6 +3468,15 @@ static void dt_select(void) {
     break;
   }
   case V_BANDS:     dt_open_band(dt_groups[U.group].first + U.sel); break;
+#ifdef DT_BAND_RC_FIRST
+  case V_CHAN:
+    { int cb = U.sel / 8 < 5 ? U.sel / 8 : 0, ci = U.sel % 8;
+      freq_t f = (freq_t)dt_fpv_ch[cb][ci] * 1000000;
+      dt_ch_pick = (uint8_t)(cb * 8 + ci); dt_ch_pick_f = f;   // the row shows this channel while the target stays on it
+      if (f >= frequency0 && f <= frequency1) { dt_target_freq = f; dt_go(V_CHECK, 0); }
+      else dt_goto_freq(f); }                          // outside this band's sweep: the band that has it
+    break;
+#endif
   case V_CAL_SETUP:
 #ifdef DT_CAL_EVERYTHING
     U.clr_armed = 0;
@@ -3126,6 +3496,9 @@ static void dt_select(void) {
       case S_JOG:    DT_CFG_FLAGS ^= DT_FLAG_JOG_REV; break;
       case S_TOUCH:  dt_touch_calibrate(); break;
       case S_REF:    DT_CFG_FLAGS ^= DT_FLAG_Z75; break;
+#ifdef DT_PORT_EXT
+      case S_EXT:    dt_kp_open_ext(); return;
+#endif
       case S_ITU: {
         int r = dt_itu >= DT_ITU_R3 ? DT_ITU_R1 : dt_itu + 1;
         dt_itu_store(r);
@@ -3141,10 +3514,10 @@ static void dt_select(void) {
         ui_enter_dfu();
 #endif
         return;
-      case S_BACKUP:  U.sd_armed = 0; dt_sd_result(dt_sd_backup(), " saved"); U.dirty = true; return;
+      case S_BACKUP:  U.sd_armed = 0; { int n = dt_sd_backup(); dt_sd_result(n, " saved"); } U.dirty = true; return;
       case S_RESTORE:
         if (!U.sd_armed) { U.sd_armed = 1; U.sd_msg = NULL; U.dirty = true; return; }   // first press asks
-        U.sd_armed = 0; dt_sd_result(dt_sd_restore(0), " restored"); U.dirty = true; return;
+        U.sd_armed = 0; { int n = dt_sd_restore(0); dt_sd_result(n, " restored"); } U.dirty = true; return;
       case S_ABOUT:  dt_go(V_ABOUT, 0); return;
     }
     dt_save_config();
@@ -3166,7 +3539,11 @@ static void dt_select(void) {
     else if (U.cab_pick) dt_coax_choose(U.cab_pick_sel);
     else dt_cable_measure();
     break;
-  case V_KEYPAD: dt_kp_enter(1000000); break;      // jog push: MHz
+  case V_KEYPAD:
+#ifdef DT_PORT_EXT
+    if (U.kp_ext) { dt_ext_enter(1); break; }      // jog push: the length
+#endif
+    dt_kp_enter(1000000); break;                   // jog push: MHz
   case V_COAXT:                                    // jog push: the main key
     if (U.cx_busy) break;
     if (U.cx_step == 0) { U.cx_step = 1; U.dirty = true; }
@@ -3277,7 +3654,11 @@ static void dt_key(int k) {
   case V_MULTI:
     if (U.multi_busy) break;
     if (k == 0) dt_back();
+#ifdef DT_SCAN_GROUPS
+    if (k == 1) dt_scan_groups(2);
+#else
     if (k == 1) { U.multi_group = (U.multi_group + 1) % DT_GROUPS; dt_multi_reset(); U.sel = 0; U.dirty = true; dt_multi_scan(); }
+#endif
     if (k == 2) dt_multi_scan();
     if (k == 3) dt_select();
     break;
@@ -3401,26 +3782,39 @@ static void dt_key(int k) {
     break;
   case V_KEYPAD:
     if (k == 0) dt_back();
+#ifdef DT_PORT_EXT
+    else if (U.kp_ext) {                           // BACK, OFF, CABLE, NS, FT (or M)
+      if (k == 1) dt_ext_enter(2);
+      if (k == 2) dt_ext_enter(3);
+      if (k == 3) dt_ext_enter(0);
+      if (k == 4) dt_ext_enter(1);
+    }
+#endif
 #ifdef DT_CUSTOM_RANGE
     else if (U.kp_target >= 2) {                   // Custom range: BACK, kHz, MHz
       if (k == 1) dt_kp_enter(1000);
+#ifdef DT_FREQ64
       if (k == 2) dt_kp_enter(1000000);
+      if (k == 3) dt_kp_enter(1000000000);         // GHz
+#else
+      if (k == 2) dt_kp_enter(1000000);
+#endif
     }
 #endif
     else if (U.kp_target) {                        // BACK, RESET, kHz, MHz (with GHz: BACK, RESET, kHz, GHz, MHz)
       if (k == 1) { dt_mode_apply(); dt_go(V_CHECK, 0); }
       if (k == 2) dt_kp_enter(1000);
 #ifdef DT_FREQ64
-      if (k == 3) dt_kp_enter(1000000000);         // GHz
-      if (k == 4) dt_kp_enter(1000000);
+      if (k == 3) dt_kp_enter(1000000);
+      if (k == 4) dt_kp_enter(1000000000);         // GHz
 #else
       if (k == 3) dt_kp_enter(1000000);
 #endif
     } else {                                       // BACK, kHz, MHz
       if (k == 1) dt_kp_enter(1000);
 #ifdef DT_FREQ64
-      if (k == 2) dt_kp_enter(1000000000);         // GHz
-      if (k == 3) dt_kp_enter(1000000);
+      if (k == 2) dt_kp_enter(1000000);
+      if (k == 3) dt_kp_enter(1000000000);         // GHz
 #else
       if (k == 2) dt_kp_enter(1000000);
 #endif
@@ -3491,7 +3885,14 @@ static void dt_touch(int lx, int ly) {
     if (k >= 0) dt_key(k);
     return;
   }
-#ifndef DT_V2
+#ifdef DT_BAND_RC_FIRST
+  if (U.view == V_CHAN) {                          // a tap on a cell: that channel
+    int cell = dt_chan_at(x, y);
+    if (cell >= 0) { U.sel = (uint8_t)cell; dt_select(); }
+    return;
+  }
+#endif
+#if !defined(DT_V2) || defined(DT_LITEVNA)
   // Calibration steps: a tap on the highlighted step measures, as MEASURE and the jog push do.
   // The row carries a "now" arrow and looks like a button; a tap on it used to do nothing, and
   // a calibration that was tapped through instead of measured was never made.
@@ -3512,7 +3913,7 @@ static void dt_touch(int lx, int ly) {
     if (dt_list_len() * row_h > DT_KEYS_Y - DT_STATUS_H) row_h = (DT_KEYS_Y - DT_STATUS_H) / dt_list_len();
     int i = (y - DT_STATUS_H) / row_h;
     if (i < dt_list_len()) {
-#ifndef DT_V2                                        // the H4 first; the ports get it with their next builds
+#if !defined(DT_V2) || defined(DT_LITEVNA)             // the H4 first; the ports get it with their next builds
       if (i != U.sel) {                              // a tap on another row: "press again" does not follow it (#228)
         U.del_armed = 0; U.sd_armed = 0; U.sd_msg = NULL; U.dfu_armed = 0; U.cal_armed = 0;
 #ifdef DT_CAL_EVERYTHING
@@ -3534,6 +3935,9 @@ static void dt_touch(int lx, int ly) {
     return;                                        // this tap is not also a key on the keypad
   }
   if (U.view == V_CHECK && y >= DT_CHECK_MODE_Y && y < DT_CHECK_MODE_Y + DT_CHECK_MODE_H) {   // tap MODE: next band-plan segment
+#ifdef DT_BAND_RC_FIRST
+    if (dt_is_fpv58(dt_band)) { dt_chan_open(); return; }
+#endif
     dt_mode_cycle(1);
     U.dirty = true;
   }
@@ -3594,6 +3998,9 @@ static void dt_ui_input(void) {
     uint16_t status = btn_check();
     if (status & EVT_BUTTON_SINGLE_CLICK) {
       if (btn_wait_release() == EVT_BUTTON_DOWN_LONG) dt_back();
+#ifdef DT_BAND_RC_FIRST
+      else if (U.view == V_CHECK && dt_is_fpv58(dt_band)) dt_chan_open();   // jog push: pick a video channel
+#endif
       else if (U.view == V_CHECK) { dt_mode_cycle(1); U.dirty = true; }   // jog push: next MODE (hold or MENU: back)
 #ifdef DT_DEEPVNA
       else if (U.view == V_CAL_STEP && U.cal_warn == 7) dt_cal_redo_open();

@@ -25,6 +25,8 @@
 #include <stdlib.h>
 #include "board.h"
 #include "dt_gfx.h"
+#define __USE_SD_CARD__                     // Settings > Back up to SD / Restore from SD (dt_ui.c); the card is sd.c
+#include "FatFs/ff.h"
 
 //------------------------------------------------------------------------------
 // The NanoVNA-D names DipStick is written against
@@ -33,7 +35,7 @@ typedef uint64_t freq_t;                    // 32 bits stop at 4.29 GHz; the uni
 typedef uint32_t systime_t;
 #define SWEEP_POINTS_MAX 201
 #define SWEEP_POINTS_MIN 21
-#define SAVEAREA_MAX 6                      // four 1-3 GHz and lower ranges, 3-6.3 GHz, and "This band only"
+#define SAVEAREA_MAX 7                      // the ranges up to 3-6.3 GHz (0-4), Everything (5), and "This band only" (6)
 #define TRACES_MAX 4
 #define LCD_WIDTH 480                       // the layout grid on its side: touch_position() answers in this
 #define LCD_HEIGHT 320
@@ -97,7 +99,7 @@ enum { TRC_LOGMAG = 0, TRC_SMITH = 3, TRC_SWR = 6, TRC_R = 9, TRC_X = 10 };
 
 // Bands, modes and results: as in nanovna.h
 typedef struct { freq_t lo, hi; const char *name; } dt_band_t;
-#define DT_BAND_COUNT     30   // with ADS-B 978 and 1090, then 13cm, 9cm, 6cm and 5.8 GHz WLAN/FPV
+#define DT_BAND_COUNT     37   // with ADS-B 978 and 1090, then 13cm, 9cm, 6cm and 5.8 GHz WLAN/FPV, then the RC / FPV group
 // DipStick 2.0 (compile.sh, FEATURES): "Custom range" is a band whose edges the user types
 #define DT_BAND_CUSTOM    DT_BAND_COUNT
 #define DT_BANDS_ALL      (DT_BAND_COUNT + 1)
@@ -106,6 +108,7 @@ typedef struct { freq_t lo, hi; const char *name; } dt_band_t;
 #define DT_BAND_LORA_FIRST 16
 #define DT_BAND_SVC_FIRST  19
 #define DT_BAND_MW_FIRST   26                // microwave bands, after ADS-B: saved results are kept by band index
+#define DT_BAND_RC_FIRST   30                // RC / FPV group: 433, 868, 915, 1.3 GHz, 2.4 GHz, 5.8 GHz video
 enum { DT_MODE_BAND = 0, DT_MODE_CW, DT_MODE_DIGI, DT_MODE_SSB, DT_MODE_AM, DT_MODE_FM, DT_MODE_COUNT };
 enum { DT_ITU_R1 = 1, DT_ITU_R2 = 2, DT_ITU_R3 = 3 };
 typedef struct { uint8_t flags, stamp; float swr, r, x; freq_t f_dip, bw_lo, bw_hi; } dt_result_t;
@@ -177,12 +180,26 @@ typedef struct {
   uint8_t touch_swap, _spare;
   float touch_ax, touch_bx, touch_ay, touch_by;
   uint32_t checksum;
+#ifdef DT_PORT_EXT
+  // After the checksum on purpose: the checksum still covers what it always did, so a saved
+  // config from an older build loads as it is (these two read 0xFFFFFFFF there: not valid, off).
+  uint32_t ext_ps, ext_n;                           // port extension: delay in ps, and its complement
+#endif
 } config_t;
 
 static properties_t current_props;
+#ifdef DT_PORT_EXT
+static uint32_t dt_ext_get(void);
+static bool dt_ext_hold;
+static void dt_ext_rotate(float d[2], freq_t f, uint32_t ext_ps);
+#endif
 // The touch map to start with is the one AetherVNA measured on its bench unit (its ui.c);
 // Settings > Touch calibration replaces it.
-static config_t config = {LV_MAGIC, {0}, 100, 0, 1, 0, -0.131839f, 519.89f, 0.094118f, -35.39f, 0};
+static config_t config = {LV_MAGIC, {0}, 100, 0, 1, 0, -0.131839f, 519.89f, 0.094118f, -35.39f, 0
+#ifdef DT_PORT_EXT
+                              , 0, 0
+#endif
+};
 #define frequency0       current_props._frequency0
 #define frequency1       current_props._frequency1
 #define sweep_points     current_props._sweep_points
@@ -192,6 +209,10 @@ static config_t config = {LV_MAGIC, {0}, 100, 0, 1, 0, -0.131839f, 519.89f, 0.09
 #define cal_status       current_props._cal_status
 #define cal_data         current_props._cal_data
 
+#ifdef DT_PORT_EXT
+static uint32_t dt_ext_get(void) { return config.ext_n == ~config.ext_ps && config.ext_ps <= 100000u ? config.ext_ps : 0; }
+static void dt_ext_set(uint32_t ps) { config.ext_ps = ps; config.ext_n = ~ps; }
+#endif
 static float measured[2][SWEEP_POINTS_MAX][2];
 // As main.c (DT-1.17): true from a completed sweep until what is swept changes, so the DT screens
 // (dt_ui_draw) never analyse the previous range's data as the new one's.
@@ -201,7 +222,20 @@ static struct { bool enabled; int type; } trace[TRACES_MAX];
 static int ui_mode = UI_NORMAL;
 static uint16_t operation_requested, redraw_request, last_button;
 static systime_t last_button_down_ticks;
-static uint16_t spi_buffer[SPI_BUFFER_SIZE];
+static uint16_t spi_buffer[SPI_BUFFER_SIZE] __attribute__((aligned(4)));
+// The card's FatFs work area and file object live at the end of spi_buffer, as on the H4:
+// nothing is drawn while a backup or a restore runs.
+#define fs_volume    (FATFS *)(((uint8_t *)(&spi_buffer[SPI_BUFFER_SIZE])) - sizeof(FATFS))
+#define fs_file      (FIL *)(((uint8_t *)(&spi_buffer[SPI_BUFFER_SIZE])) - sizeof(FATFS) - sizeof(FIL))
+_Static_assert((sizeof(FATFS) + sizeof(FIL)) % 4 == 0, "the FatFs work area keeps its alignment");
+_Static_assert(sizeof(FATFS) + sizeof(FIL) <= sizeof spi_buffer, "FatFs fits in the drawing band");
+
+// What Restore from SD accepts as a calibration slot (dt_ui.c): this port's own magic and sum
+#define DT_SD_PROPS_OK(p) ((p)->magic == LV_CAL_MAGIC && (p)->checksum == checksum((p), offsetof(properties_t, checksum)))
+// A card that blocks the touch controller is named on the result line of Back up / Restore (sd.c)
+int sd_touch_blocked(void);
+#define DT_SD_HINT   (sd_touch_blocked() ? ", card blocks touch" : "")
+#define DT_SD_HINT_LEN 20
 
 static uint32_t checksum(const void *p, uint32_t len) {
   const uint32_t *w = (const uint32_t *)p;
@@ -233,6 +267,7 @@ static int caldata_save(int id) {
   current_props.checksum = checksum(&current_props, offsetof(properties_t, checksum));
   return lv_flash_erase(SLOT_ADDR(id), 0x2000) && lv_flash_write(SLOT_ADDR(id), &current_props, sizeof current_props) ? 0 : -1;
 }
+void caldata_clear(uint32_t id) { if (id < SAVEAREA_MAX) lv_flash_erase(SLOT_ADDR(id), 0x2000); }   // Calibrate > CLEAR
 static int load_properties(int id) {
   const properties_t *p = get_properties(id);
   if (!p) return -1;
@@ -343,12 +378,34 @@ static bool sweep_s21_raw;                  // cal_collect(CAL_THRU): PORT 2 as 
 static bool sweep_wants_s21(void);          // a PORT 2 screen is open (below, after dt_ui.c)
 #endif
 
+// Multi-band scan: a new touch or jog press (after the one that started it was let go) stops it.
+// sweep(false) polls for this between points, dt_multi_scan() between bands. The press that
+// stopped it is still there when the scan returns, so the main loop acts on it as any other.
+static bool dt_scan_on, dt_scan_armed, dt_scan_stop, dt_scan_tap;
+static int dt_scan_x, dt_scan_y;                      // where a touch stopped it (the layout grid), for dt_scan_taken()
+static void dt_scan_grab(void);                       // reads that position (below, with the touch code)
+static bool dt_scan_poll(void) {
+  if (!dt_scan_on || dt_scan_stop) return dt_scan_stop;
+  int ra, rb;
+  bool key = lv_keys() != 0, down = key || lv_touch_raw(&ra, &rb);
+  if (!down) dt_scan_armed = true;
+  else if (dt_scan_armed) { dt_scan_stop = true; if (!key) dt_scan_grab(); }
+  return dt_scan_stop;
+}
+#define DT_SCAN_BEGIN()   (dt_scan_on = true, dt_scan_armed = false, dt_scan_stop = false)
+#define DT_SCAN_STOPPED() dt_scan_poll()
+#define DT_SCAN_END()     (dt_scan_on = false)
+#define DT_SCAN_TAKEN(x, y) dt_scan_taken(x, y)
+
 // One sweep into measured[0]. Returns false if the jog or a touch cut it short.
 static bool sweep(bool break_on_operation) {
   int n = sweep_points;
   bool apply = (cal_status & CALSTAT_APPLY) != 0;
   bool same_grid = cal_frequency0 == frequency0 && cal_frequency1 == frequency1 && cal_sweep_points == n;
   float last[2] = {0, 0};                              // the last good raw reading
+#ifdef DT_PORT_EXT
+  uint32_t ext_ps = apply && !dt_ext_hold ? dt_ext_get() : 0;   // only through a calibration: it needs a plane to move
+#endif
 #ifdef DT_S21
   bool s21 = sweep_s21_raw || sweep_wants_s21();
   bool et = apply && (cal_status & CALSTAT_ET) && !sweep_s21_raw;
@@ -392,12 +449,15 @@ static bool sweep(bool break_on_operation) {
                                              {cal_data[2][i][0], cal_data[2][i][1]}}, sizeof c);
       else cal_interpolate(f, c);
       apply_error_term(d, c);
+#ifdef DT_PORT_EXT
+      if (ext_ps) dt_ext_rotate(d, f, ext_ps);
+#endif
     }
     measured[0][i][0] = d[0]; measured[0][i][1] = d[1];
     if (break_on_operation) {
       input_poll();
       if (operation_requested) return false;
-    }
+    } else if (dt_scan_poll()) return false;
   }
   return true;
 }
@@ -553,6 +613,8 @@ static void lcd_bulk(int x, int y, int w, int h) { lv_blit_swapped(x, y, w, h, s
 #define KEY_REPEAT_FIRST_MS 400
 #define KEY_REPEAT_MS       120
 static uint32_t key_rep;                    // when a held left or right moves on next (0 = none held)
+#define KEY_SHOT_MS     2000                // the push held this long: a screenshot to the card
+static uint8_t shot_want;                   // the push was held for KEY_SHOT_MS: a screenshot to the card, taken in dipstick_poll
 static uint8_t key_wait_up;                 // a hold was acted on: nothing more until the jog is let go
 static uint8_t key_hold_left;               // that hold was to the left, or a long push
 static int get_buttons(void) { return 0; }  // nothing counts as "still held": a hold is the push here, not a repeat
@@ -570,12 +632,14 @@ static uint16_t btn_check(void) {
   lv_sleep_ms(KEY_DEBOUNCE_MS);
   k = lv_keys();
   if (!k) return 0;
-  if (k & LV_KEY_PUSH) {                    // the push: short = select, long = back
-    for (uint32_t t0 = lv_ms(); lv_keys() & LV_KEY_PUSH;) {
-      if (lv_ms() - t0 >= KEY_HOLD_MS) { key_hold_left = 1; key_wait_up = 1; return EVT_BUTTON_SINGLE_CLICK; }
+  if (k & LV_KEY_PUSH) {                    // the push: short = select, 0.6 s = back (on letting go), 2 s = screenshot
+    uint32_t t0 = lv_ms(), held = 0;
+    while (lv_keys() & LV_KEY_PUSH) {
+      held = lv_ms() - t0;
+      if (held >= KEY_SHOT_MS) { shot_want = 1; key_wait_up = 1; return 0; }
       lv_sleep_ms(5);
     }
-    key_hold_left = 0;
+    key_hold_left = held >= KEY_HOLD_MS;    // back is acted on at the release now, so a longer hold can still be the screenshot
     return EVT_BUTTON_SINGLE_CLICK;
   }
   key_rep = lv_ms() + KEY_REPEAT_FIRST_MS;  // a move at once; held on, it repeats after a short wait
@@ -619,6 +683,19 @@ static void touch_position(int *x, int *y) {
   if (ly < 0) ly = 0;
   if (ly > LCD_HEIGHT - 1) ly = LCD_HEIGHT - 1;
   *x = lx; *y = ly;
+}
+
+// The tap that stopped a multi-band scan: the scan was drawing the screen for a while, and the finger is often
+// up by the time the main loop would look again, so the tap is carried out from the position read at the
+// moment it was seen. touch_down is set: if the finger is still down it must not count as a second tap.
+static void dt_scan_grab(void) {
+  if (touch_sample()) { touch_position(&dt_scan_x, &dt_scan_y); dt_scan_tap = true; }
+}
+static bool dt_scan_taken(int *x, int *y) {
+  bool s = dt_scan_stop && dt_scan_tap;
+  dt_scan_stop = false; dt_scan_tap = false;
+  if (s) { *x = dt_scan_x; *y = dt_scan_y; touch_down = 1; }
+  return s;
 }
 
 // Plain screens outside DipStick's own drawing: start-up faults, touch calibration, firmware update
@@ -828,6 +905,8 @@ static void start(void) {
   state = 1;
 }
 
+static void shot_due(void);
+
 void dipstick_poll(void) {
   static uint32_t first;
   if (state == 2) return;
@@ -841,14 +920,40 @@ void dipstick_poll(void) {
     return;
   }
   if (lv_usb_busy()) return;
+  if (shot_want) { shot_want = 0; shot_due(); }
   bool completed = sweep(true);
   if (completed) dt_sweep_fresh = true;  // before dt_ui_input(), which may change what is swept
   input_poll();
   dt_ui_input();
+  dt_scan_stop = false;
   operation_requested = OP_NONE;
   if (completed) redraw_request |= REDRAW_PLOT;
   redraw_request |= REDRAW_BATTERY;
   if (dt_ui_draw(redraw_request)) redraw_request = 0;
+}
+
+// The screen as a BMP on the card (shot.c). The panel is left alone while it is drawn again.
+int dipstick_screenshot_sd(char *name) {
+  if (state != 1) return -2;
+  return shot_save(dt_render, name);
+}
+
+// Push and turn the jog, on any screen: the screen goes to the card, then a message over the picture
+static void shot_due(void) {
+  char name[16], msg[24] = "Saved ";
+  {                                                            // at once, so the wait is not silent; the file is drawn from scratch, so this is not in it
+    const char *w = "Saving...";
+    int ww = lv_text_width(w, 2) + 16;
+    lv_fill((LV_W - ww) / 2, 8, ww, 28, C_BG);
+    lv_text((LV_W - ww) / 2 + 8, 14, w, C_TEXT, C_BG, 2);
+  }
+  int r = dipstick_screenshot_sd(name);
+  if (r == 1) strcat(msg, name); else strcpy(msg, r == -1 ? "No card" : "Screenshot failed");
+  int w = lv_text_width(msg, 2) + 16, x = (LV_W - w) / 2;      // the message is not in the file: it comes after
+  lv_fill(0, 8, LV_W, 28, C_BG);                               // wide enough to cover "Saving..."
+  lv_text(x + 8, 14, msg, r == 1 ? C_GOOD : C_BAD, C_BG, 2);
+  lv_sleep_ms(1500);
+  redraw_request = REDRAW_ALL;
 }
 
 // The console's `capture`: draw the screen again with a copy sent over USB
