@@ -489,9 +489,24 @@ static void build_list(const dt_model_t *m, int row_h) {
   int y = DT_STATUS_H;
   // Lists don't scroll: if this one would run under the keys, tighten the rows
   // (12 rows still leave 35 px each, room for the 25 px big text)
-  if (m->n_items * row_h > DT_KEYS_Y - DT_STATUS_H) row_h = (DT_KEYS_Y - DT_STATUS_H) / m->n_items;
+#ifdef DT_LITEVNA
+  if (m->sect_n) row_h = DT_SECT_ROW_H;
+  const int sect_h = m->sect_n * DT_SECT_H;
+#else
+  const int sect_h = 0;
+#endif
+  if (m->n_items * row_h + sect_h > DT_KEYS_Y - DT_STATUS_H) row_h = (DT_KEYS_Y - DT_STATUS_H - sect_h) / m->n_items;
   char num[4];
   for (int i = 0; i < m->n_items; i++, y += row_h) {
+#ifdef DT_LITEVNA
+    for (int s = 0; s < m->sect_n; s++) {            // a caption for the group of rows that starts here
+      if (m->sect_at[s] != i) continue;
+      dt_rect(0, y + 3, 4, DT_SECT_H - 6, T->accent);
+      dt_text(18, y + (DT_SECT_H - dt_font_small.height) / 2, &dt_font_small, T->muted, DT_LEFT, m->sect_name[s]);
+      dt_hline(18 + dt_text_width(&dt_font_small, m->sect_name[s]) + 8, y + DT_SECT_H / 2, DT_W - 36 - dt_text_width(&dt_font_small, m->sect_name[s]) - 8, 1, T->rule);
+      y += DT_SECT_H;
+    }
+#endif
     const dt_item_t *it = &m->items[i];
     bool sel = (i == m->sel);
     if (sel) highlight(y, row_h, T->accent);
@@ -558,6 +573,22 @@ static void build_list(const dt_model_t *m, int row_h) {
       if (it->stars) rating(r - dt_text_width(&dt_font_small, it->value) - 10, y + (row_h - 9) / 2, 9, it->stars);
     }
   }
+#ifdef DT_LITEVNA
+  if (m->guide) {                                    // first time: the three steps, the first one is next
+    static const char *const st[2][3] = {
+      {"Calibrate with your kit: about a minute", "Connect your antenna to PORT 1", "Open Antenna Check and pick a band"},
+      {"Calibrate for real accuracy (optional)",  "Connect your antenna to PORT 1", "Open Antenna Check: rough readings now"}};
+    int ny = y + 8;
+    dt_hline(14, ny, DT_W - 28, 1, T->rule);
+    for (int k = 0; k < 3; k++) {
+      int ly = ny + 8 + k * 22;
+      dt_rect(18, ly, 17, 17, T->rule);
+      char d[2] = {(char)('1' + k), 0};
+      dt_text(18 + 8 - dt_text_width(&dt_font_small, d) / 2, ly + (17 - dt_font_small.height) / 2, &dt_font_small, k == 0 ? T->accent_text : T->muted, DT_LEFT, dt_strdup(d));
+      dt_text(44, ly + (17 - dt_font_body.height) / 2, &dt_font_body, k == 0 ? T->text : T->para, DT_LEFT, st[m->guide - 1][k]);
+    }
+  } else
+#endif
   // The note only if all of it fits above the keys (long lists leave no room)
   if (m->note && y + 18 + 18 * wrap_lines(DT_W - 36, &dt_font_body, m->note) <= DT_KEYS_Y - 4) {
     int ny = y + 10;

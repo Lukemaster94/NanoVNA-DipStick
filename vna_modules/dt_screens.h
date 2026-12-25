@@ -216,6 +216,10 @@ typedef struct {
   dt_item_t items[DT_LIST_MAX];
   uint8_t n_items, sel, numbered;
   const char *note;            // description under the list
+#ifdef DT_LITEVNA
+  uint8_t sect_n, sect_at[4], guide;           // main menu: captions that start before these rows; the first-time steps (1: no calibration, 2: starter calibrations only)
+  const char *sect_name[4];
+#endif
 #ifdef DT_FV2
   const char *owner;           // main menu: call sign line above the keys, or NULL (not on the H4: its RAM is nearly full)
 #endif
@@ -286,6 +290,10 @@ int dt_help_pages(const char *note);   // pages the help text takes (the help sc
 #endif
 #define DT_KEYS_H     (DT_H - DT_KEYS_Y)
 #define DT_MENU_ROW_H 36
+#ifdef DT_LITEVNA
+#define DT_SECT_H     15                            // a caption between groups of rows on the main menu
+#define DT_SECT_ROW_H 31                            // and the rows then, to leave room for the first-time steps
+#endif
 #define DT_HERO_H     (DT_SMALL ? 92 : 100)               // big-number card
 #define DT_CHOKE_ROW_H 30   // Choke Check's twelve rows, with room for its note under them
 #define DT_CAL_ROWS_Y 224                             // calibration steps: the rows OPEN, SHORT, LOAD

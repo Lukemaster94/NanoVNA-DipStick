@@ -1204,6 +1204,15 @@ static void dt_build_model(void) {
     M.items[M_CAL].value_good = any_cal && dt_cal_state() == 1;
     M.items[M_CAL].value_warn = !M.items[M_CAL].value_good;
     M.n_items = M_COUNT;
+#ifdef DT_LITEVNA
+    // Four groups, so the first thing to do is not lost among the pro tools
+    M.sect_n = 4;
+    M.sect_at[0] = M_CHECK; M.sect_name[0] = "MEASURE";
+    M.sect_at[1] = M_TUNE;  M.sect_name[1] = "TUNE AND LOOK";
+    M.sect_at[2] = M_SAVED; M.sect_name[2] = "YOUR DATA";
+    M.sect_at[3] = M_ADV;   M.sect_name[3] = "PRO TOOLS AND SETUP";
+    M.guide = !any_cal ? (dt_any_cal_slot() >= 0 ? 2 : 1) : 0;
+#endif
 #ifdef DT_FV2
     if (dt_owner[0]) M.owner = dt_owner;
 #endif
@@ -4921,6 +4930,18 @@ static void dt_touch(int lx, int ly) {
   int row_h = U.view == V_CHOKE ? DT_CHOKE_ROW_H : U.view == V_MENU || U.view == V_ADV ? DT_MENU_ROW_H : DT_LIST_ROW_H;
 #else
   int row_h = U.view == V_MENU || U.view == V_ADV ? DT_MENU_ROW_H : DT_LIST_ROW_H;
+#endif
+#ifdef DT_LITEVNA
+  if (U.view == V_MENU && M.sect_n && y >= DT_STATUS_H) {     // the main menu has captions between its groups
+    int yy = DT_STATUS_H;
+    for (int i = 0; i < M.n_items; i++) {
+      int top = yy;                                           // a tap on a caption counts for the row under it
+      for (int s = 0; s < M.sect_n; s++) if (M.sect_at[s] == i) yy += DT_SECT_H;
+      yy += DT_SECT_ROW_H;
+      if (y >= top && y < yy) { U.sel = i; dt_select(); return; }
+    }
+    return;
+  }
 #endif
   if (dt_list_len() && y >= DT_STATUS_H) {
     // A long list is drawn with tighter rows (build_list): use the same height
