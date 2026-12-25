@@ -1263,6 +1263,25 @@ static void dt_build_model(void) {
                                   : "Calibrated on this unit. Do it again after you change cables or adapters.";
     }
 #endif
+#ifdef DT_LITEVNA
+    if (U.sel < DT_CAL_WIDE) {                     // the way to pick, and which bands the marked range holds (from the band table)
+      static char cn[200];
+      char *p = dt_cat(cn, "Pick a range with UP and DOWN, then press START. It covers: ");
+      int first = 1, more = 0;
+      for (int b = 0; b < DT_BAND_COUNT; b++) {
+        if (dt_band_lo(b) < dt_cal_ranges[U.sel].lo || dt_band_hi(b) > dt_cal_ranges[U.sel].hi) continue;
+        if ((size_t)(p - cn) + strlen(dt_bands[b].name) + 34 > sizeof cn) { more = 1; break; }
+        if (!first) p = dt_cat(p, ", ");
+        p = dt_cat(p, dt_bands[b].name); first = 0;
+      }
+      if (more) p = dt_cat(p, ", ...");
+      p = dt_cat(p, ".");
+#ifdef DT_CAL_EVERYTHING
+      if (dt_cal_row_slot(U.sel) >= 0) dt_cat(p, " Calibrated on this unit.");
+#endif
+      M.note = cn;
+    }
+#endif
     if (U.cal_armed) {                             // dt_cal_start(): another band uses the calibration it would replace
       M.items[U.sel].value = "press again"; M.items[U.sel].value_warn = 1;
       M.note = dt_cal_warn;
