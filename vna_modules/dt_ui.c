@@ -78,6 +78,7 @@ enum { V_MENU, V_CHECK, V_MULTI, V_GROUPS, V_BANDS, V_CAL_SETUP, V_CAL_STEP, V_C
        , V_PART               // Advanced > Coil / Capacitor: what a part on PORT 1 is worth (LiteVNA 64)
        , V_NAME               // Saved results > NAME: a name for the result, picked from a list (LiteVNA 64)
        , V_NAMEKB             // ... or typed on a keyboard (LiteVNA 64)
+       , V_ANT                // Advanced > Antenna Calculator: wire lengths for a frequency (LiteVNA 64)
 #endif
 };
 
@@ -113,7 +114,7 @@ static const struct { const char *name; freq_t f; } dt_loss_tbl[] = {
 enum { M_CHECK, M_MULTI, M_TUNE, M_SWR, M_CABLE, M_SAVED, M_CAL, M_ADV, M_SETTINGS, M_COUNT };
 #ifdef DT_S21
 #ifdef DT_LITEVNA
-enum { A_SMITH, A_RX, A_COAXT, A_PART, A_FAULT, A_LOSS, A_FILTER, A_CHOKE, A_COUNT };   // the last three measure through PORT 2
+enum { A_SMITH, A_RX, A_COAXT, A_PART, A_FAULT, A_ANT, A_LOSS, A_FILTER, A_CHOKE, A_COUNT };   // the last three measure through PORT 2
 #else
 enum { A_SMITH, A_RX, A_COAXT, A_LOSS, A_FILTER, A_CHOKE, A_COUNT };   // the last three measure through PORT 2
 #endif
@@ -325,6 +326,8 @@ static struct {
 #endif
   const char *exp_msg;                 // under the curve while HOLD is on: what TO SD did
   uint8_t exp_bad;                     // ... and whether it went wrong
+  freq_t ant_f;                        // Antenna Calculator: the frequency (0: not chosen yet)
+  uint8_t ant_vf, kp_ant;              // ... the wire factor in percent; the keypad is typing its frequency
   const char *sd_msg;                  // result of the last SD backup / restore
 #ifdef DT_CAL_SETS
   uint8_t set_state[5];                // Cal sets: 0 empty, 1 saved, 2 saved and the same as the unit; [4]: files of the old backup
@@ -946,6 +949,7 @@ static const char *const dt_adv_notes[] = {
 #ifdef DT_LITEVNA
   "What a coil or a capacitor on PORT 1 is worth, in nH to mH or pF to uF, with its Q and self-resonance.",
   "Where a cable is open, shorted, kinked or badly joined: echoes against distance, from the length of a few metres up to a hundred. The cable's far end shows too.",
+  "How long to cut the wire for a frequency: a dipole, a quarter-wave vertical with radials, or a full-wave loop. Then straight to Antenna Check.",
 #endif
 #ifdef DT_S21
   "Loss or gain through whatever joins PORT 1 to PORT 2, across the band or wide. Needs the THRU step.",
@@ -1000,6 +1004,9 @@ static const char *dt_help_text(uint8_t view) {
                           "Measure with the far end open, then shorted: Z0 = square root of (Z open x Z short), so it needs no length or VF. Needs the HF calibration (and VHF/UHF for short cables).\n"
                           "USE VF saves the measured VF as Cable Check's custom VF.";
 #ifdef DT_LITEVNA
+  case V_ANT:      return "#ANTENNA CALCULATOR\nType the frequency you want to use. It shows how long to cut a dipole (both legs and each leg), a quarter-wave vertical with its radials, and a full-wave loop.\n"
+                          "#WIRE FACTOR\nBare wire in free air needs about 95 percent of the wavelength. Insulated wire, thick tubing or a nearby roof or tree need 2 to 5 percent shorter: change the factor with the jog or FACTOR.\n"
+                          "#THEN TRIM\nCut a little long. CHECK opens Antenna Check on this frequency: SHORTEN or LENGTHEN tells which way to trim. The lengths are for the wire only, not the feed line.";
   case V_PART:     return "#COIL / CAPACITOR\nPut a coil or capacitor on PORT 1 and press START. Every calibrated range is swept, and it shows what the part is worth, its Q and its own self-resonance.\n"
                           "Above that resonance a coil acts as a capacitor and a capacitor as a coil, so only the part below half of it is used, and corrected.\n"
                           "#WHAT IT CAN READ\n5 to 800 " OHM " of reactance at some calibrated frequency: with HF ALL about 0.1 to 85 uH and 6 pF to 20 nF, VHF/UHF adds smaller parts. Else: too large or too small.\n"
@@ -1282,6 +1289,20 @@ static void dt_fault_open(void) {
 }
 #endif
 #ifdef DT_LITEVNA
+// Antenna Calculator: the lengths for a frequency, in metres. vf is the wire factor in percent (95: bare wire in air).
+// [0] dipole, whole  [1] each leg  [2] quarter-wave radiator  [3] a radial (5 percent longer than the radiator)  [4] full-wave loop
+static void dt_ant_calc(float *out, freq_t f, unsigned vf) {
+  float lam = 299792458.0f / (float)f, k = (float)vf / 100.0f;
+  out[0] = lam * 0.5f * k; out[1] = out[0] * 0.5f; out[2] = lam * 0.25f * k; out[3] = out[2] * 1.05f; out[4] = out[0] * 2.147f;
+}
+static void dt_ant_open(void) {
+  if (!U.ant_vf) U.ant_vf = 95;
+  if (!U.ant_f) U.ant_f = dt_target_freq ? dt_target_freq : frequency1 > frequency0 ? (frequency0 + frequency1) / 2 : 14200000;
+  if (U.ant_f < 100000) U.ant_f = 100000;
+  dt_go(V_ANT, 0);
+}
+#endif
+#ifdef DT_LITEVNA
 static bool dt_avg_on(void) { return DT_AVG_N > 1 && !dt_avg_block && (cal_status & CALSTAT_APPLY); }   // the sweeps on this screen are averaged
 static const char *dt_avg_note(const char *note) {                  // "Jog moves the marker.  AVERAGING 4"
   static char t[80];
@@ -1387,9 +1408,10 @@ static void dt_build_model(void) {
   case V_ADV: {
 #ifdef DT_S21
 #ifdef DT_LITEVNA
-    static const char *const labels[A_COUNT] = {"Smith Chart", "R + jX Chart", "Coax Test", "Coil / Capacitor", "Cable Fault", "Loss / Gain", "Filter Check", "Choke Check"};
+    static const char *const labels[A_COUNT] = {"Smith Chart", "R + jX Chart", "Coax Test", "Coil / Capacitor", "Cable Fault", "Antenna Calculator", "Loss / Gain", "Filter Check", "Choke Check"};
     M.items[A_PART].value = "PORT 1";
     M.items[A_FAULT].value = "PORT 1";
+    M.items[A_ANT].value = "no cable";
 #else
     static const char *const labels[A_COUNT] = {"Smith Chart", "R + jX Chart", "Coax Test", "Loss / Gain", "Filter Check", "Choke Check"};
 #endif
@@ -1410,7 +1432,7 @@ static void dt_build_model(void) {
 #if defined(DT_LITEVNA) && defined(DT_S21)
     M.sect_n = 3;
     M.sect_at[0] = A_SMITH; M.sect_name[0] = "CHARTS";
-    M.sect_at[1] = A_COAXT; M.sect_name[1] = "CABLES AND PARTS";
+    M.sect_at[1] = A_COAXT; M.sect_name[1] = "CABLES, PARTS, ANTENNAS";
     M.sect_at[2] = A_LOSS;  M.sect_name[2] = "THROUGH PORT 2";
 #endif
     M.note = dt_adv_notes[U.sel < A_COUNT ? U.sel : 0];
@@ -2198,6 +2220,15 @@ static void dt_build_model(void) {
     dt_set_keys("BACK", "AGAIN", NULL, NULL); M.key_wide_last = 1;
     break;
   }
+  case V_ANT: {
+    M.screen = DT_SCR_ANT; M.title = "ANTENNA CALCULATOR";
+    M.ant_f = U.ant_f; M.ant_vf = U.ant_vf ? U.ant_vf : 95; M.ant_feet = !(DT_CFG_FLAGS & DT_FLAG_METRES);
+    dt_ant_calc(M.ant_len, U.ant_f, M.ant_vf);
+    M.ant_band = NULL;
+    for (int b = 0; b < DT_BAND_COUNT; b++) if (U.ant_f >= dt_band_lo(b) && U.ant_f <= dt_band_hi(b)) { M.ant_band = dt_bands[b].name; break; }
+    dt_set_keys("BACK", "FREQ", "FACTOR", "CHECK");
+    break;
+  }
 #endif
   case V_COAXT: {
     static char len[12], stepv[12];
@@ -2248,6 +2279,9 @@ static void dt_build_model(void) {
   }
   case V_KEYPAD:
     M.screen = DT_SCR_KEYPAD; M.title = U.kp_target ? "ENTER TARGET" : "ENTER FREQUENCY";
+#ifdef DT_LITEVNA
+    if (U.kp_ant) M.title = "ANTENNA FREQUENCY";
+#endif
     M.kp_text = U.kp;
     M.kp_err = U.kp_err;
 #ifdef DT_PORT_EXT
@@ -3779,6 +3813,9 @@ static void dt_back(void) {
 #ifdef DT_CUSTOM_RANGE
       if (U.kp_target >= 2) { dt_go(V_CUSTOM, U.kp_target - 2); break; }
 #endif
+#ifdef DT_LITEVNA
+      if (U.kp_ant) { dt_go(V_ANT, 0); break; }
+#endif
       dt_go(U.kp_target ? V_CHECK : V_TUNE, 0); break;
 #ifdef DT_CUSTOM_RANGE
     case V_CUSTOM:    dt_go(V_GROUPS, DT_GROUPS); break;
@@ -3799,6 +3836,7 @@ static void dt_back(void) {
 #endif
 #ifdef DT_LITEVNA
     case V_PART:      dt_go(V_ADV, A_PART); break;
+    case V_ANT:       dt_go(V_ADV, A_ANT); break;
 #endif
     case V_ADV:       dt_go(V_MENU, M_ADV); break;
     case V_CABLE:
@@ -4313,6 +4351,9 @@ static void dt_tune_leave(void) {
 // Frequency keypad: digits and one decimal point, then kHz or MHz
 static void dt_kp_open(void) {
   U.kp[0] = 0; U.kp_err = NULL; U.kp_target = 0;
+#ifdef DT_LITEVNA
+  U.kp_ant = 0;
+#endif
 #ifdef DT_PORT_EXT
   U.kp_ext = 0;
 #endif
@@ -4321,11 +4362,24 @@ static void dt_kp_open(void) {
 // The same keypad from Antenna Check: the typed frequency becomes the TARGET (issue #68)
 static void dt_kp_open_target(void) {
   U.kp[0] = 0; U.kp_err = NULL; U.kp_target = 1;
+#ifdef DT_LITEVNA
+  U.kp_ant = 0;
+#endif
 #ifdef DT_PORT_EXT
   U.kp_ext = 0;
 #endif
   dt_go(V_KEYPAD, 0);
 }
+
+#ifdef DT_LITEVNA
+static void dt_kp_open_ant(void) {                 // Antenna Calculator: type the frequency
+  U.kp[0] = 0; U.kp_err = NULL; U.kp_target = 0; U.kp_ant = 1;
+#ifdef DT_PORT_EXT
+  U.kp_ext = 0;
+#endif
+  dt_go(V_KEYPAD, 0);
+}
+#endif
 
 static void dt_kp_press(char c) {
   int n = strlen(U.kp);
@@ -4406,6 +4460,9 @@ static void dt_ext_changed(void) {
 }
 static void dt_kp_open_ext(void) {
   U.kp[0] = 0; U.kp_err = NULL; U.kp_target = 0; U.kp_ext = 1;
+#ifdef DT_LITEVNA
+  U.kp_ant = 0;
+#endif
   dt_go(V_KEYPAD, 0);
 }
 // Cable Check's reading of the cable (open at the far end) as the extension: one way is half the round trip
@@ -4443,6 +4500,15 @@ static const char *dt_ext_text(char *b, uint32_t ps) {
 
 static void dt_kp_enter(uint32_t unit) {
   freq_t f = dt_kp_value(unit);
+#ifdef DT_LITEVNA
+  if (U.kp_ant) {                                  // Antenna Calculator: the frequency to work out lengths for
+    if (!U.kp[0]) { dt_go(V_ANT, 0); return; }
+    if (f < 100000 || f > FREQUENCY_MAX) { U.kp_err = f && f < 100000 ? "Too low: 100 kHz or more" : "Too high for this unit"; U.dirty = true; return; }
+    U.ant_f = f;
+    dt_go(V_ANT, 0);
+    return;
+  }
+#endif
 #ifdef DT_CUSTOM_RANGE
   if (U.kp_target >= 2) {                          // Custom range: its start (2) or its end (3)
     uint8_t row = (uint8_t)(U.kp_target - 2);
@@ -4503,6 +4569,9 @@ static void dt_custom_open(void) {
 }
 static void dt_kp_open_custom(uint8_t row) {       // 0 the start, 1 the end
   U.kp[0] = 0; U.kp_err = NULL; U.kp_target = (uint8_t)(2 + row);
+#ifdef DT_LITEVNA
+  U.kp_ant = 0;
+#endif
 #ifdef DT_PORT_EXT
   U.kp_ext = 0;
 #endif
@@ -4582,6 +4651,7 @@ static void dt_select(void) {
   case V_HELP: dt_back(); break;
 #ifdef DT_LITEVNA
   case V_PART: dt_part_go(); break;               // jog push: AGAIN
+  case V_ANT: dt_goto_freq(U.ant_f); break;       // jog push: CHECK
 #endif
   case V_CABLE_TBL: dt_back(); break;
   case V_MENU:
@@ -4609,6 +4679,7 @@ static void dt_select(void) {
 #ifdef DT_LITEVNA
     if (U.sel == A_PART) { dt_part_open(); break; }
     if (U.sel == A_FAULT) { dt_fault_open(); break; }
+    if (U.sel == A_ANT) { dt_ant_open(); break; }
 #endif
     if (U.sel == A_COAXT) { U.cx_step = 0; U.cx_err = 0; if (!U.cx_lstep) U.cx_lstep = 1; dt_go(V_COAXT, 0); }
     else if (U.sel < A_COAXT) { U.chart_adv = 1; dt_chart_open(DT_CHART_SMITH + U.sel - A_SMITH); }
@@ -4803,6 +4874,13 @@ static void dt_move(int dir) {
     return;
   }
 #endif
+#ifdef DT_LITEVNA
+  if (U.view == V_ANT) {                           // jog: the wire factor, one percent at a time
+    int v = (U.ant_vf ? U.ant_vf : 95) + (dir > 0 ? 1 : -1);
+    U.ant_vf = (uint8_t)(v < 80 ? 80 : v > 100 ? 100 : v); U.dirty = true;
+    return;
+  }
+#endif
   if (U.view == V_COAXT) {                         // jog sets the real length
     if (U.cx_step != 0) return;
     int v = U.cx_len10 + (dir > 0 ? 1 : -1) * dt_cx_steps[U.cx_lstep % 3];
@@ -4879,6 +4957,12 @@ static void dt_key(int k) {
 #endif
   switch (U.view) {
 #ifdef DT_LITEVNA
+  case V_ANT:                                      // BACK, FREQ, FACTOR, CHECK
+    if (k == 0) dt_back();
+    if (k == 1) dt_kp_open_ant();
+    if (k == 2) { static const uint8_t st[] = {90, 92, 95, 97, 100}; int i = 0; while (i < 4 && st[i] <= U.ant_vf) i++; U.ant_vf = st[i == 4 && st[4] <= U.ant_vf ? 0 : i]; U.dirty = true; }
+    if (k == 3) dt_goto_freq(U.ant_f);
+    break;
   case V_PART:                                     // BACK, AGAIN
     if (k == 0) dt_back(); else dt_part_go();
     break;
@@ -5218,6 +5302,7 @@ static void dt_touch(int lx, int ly) {
   if (DT_CONN_ON) return;                          // the connect page has only its two keys
 #ifdef DT_LITEVNA
   if (U.view == V_NAMEKB) { dt_kb_press(dt_kb_key_at(x, y)); return; }
+  if (U.view == V_ANT) { if (y < DT_STATUS_H + 90) dt_kp_open_ant(); return; }       // a tap on the frequency types a new one
 #endif
 #ifdef DT_BAND_RC_FIRST
   if (U.view == V_CHAN) {                          // a tap on a cell: that channel

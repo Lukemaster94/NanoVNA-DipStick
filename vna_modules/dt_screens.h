@@ -66,6 +66,7 @@ enum {
   DT_SCR_CHANNELS,     // FPV 5.8 GHz channel table (LiteVNA 64)
   DT_SCR_PART,         // Coil / Capacitor meter: what a part on PORT 1 is worth (LiteVNA 64)
   DT_SCR_NAMEKB,       // a keyboard to type a name for a saved result (LiteVNA 64)
+  DT_SCR_ANT,          // Antenna Calculator: wire lengths for a frequency (LiteVNA 64)
 #endif
 };
 
@@ -174,6 +175,7 @@ typedef struct {
   uint8_t chart, chart_n, mk;  // chart type, samples, marker sample
 #ifdef DT_LITEVNA
   // Cable Fault (a chart of echo level against distance, ca[] in dB)
+  dt_hz_t ant_f; float ant_len[5]; uint8_t ant_vf, ant_feet; const char *ant_band;   // Antenna Calculator: frequency, lengths in m, wire factor %, feet, band name
   uint8_t note_kind;           // note: 0 plain, 1 done (yellow), 2 error (red)
   uint8_t avg_n;               // Antenna Check: sweeps averaged (0: off)
   const char *exp_msg;         // Antenna Check, held: the hint or what TO SD did

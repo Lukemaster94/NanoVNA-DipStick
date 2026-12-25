@@ -2600,6 +2600,36 @@ static void part_unit(int x, int y, const char *u) {
   dt_text(x + g->adv, y, f, T->text, DT_LEFT, u + 1);
 }
 static char part_why[200];                           // what the screen says about a part that cannot be read (too long for the stack)
+// Antenna Calculator: a length as "10.05 m", "47.5 cm", "32.9 ft" or "7.6 in"
+static char *ant_len_txt(char *p, float m, bool feet) {
+  if (feet) { float ft = m * 3.28084f; if (ft < 1.0f) { p = dt_fmt_fixed(p, ft * 12.0f, 1); return cat(p, " in"); } p = dt_fmt_fixed(p, ft, ft < 10.0f ? 2 : 1); return cat(p, " ft"); }
+  if (m < 1.0f) { p = dt_fmt_fixed(p, m * 100.0f, 1); return cat(p, " cm"); }
+  p = dt_fmt_fixed(p, m, m < 10.0f ? 2 : 1);
+  return cat(p, " m");
+}
+static void build_ant(const dt_model_t *m) {
+  char b1[40], *p;
+  int y = DT_STATUS_H, h = 90;
+  highlight(y, h, T->accent);
+  dt_text(18, y + 6, &dt_font_small, T->muted, DT_LEFT, "FREQUENCY (TAP TO TYPE)");
+  if (m->ant_band) dt_text(DT_W - 14, y + 6, &dt_font_small, T->accent_text, DT_RIGHT, m->ant_band);
+  dt_fmt_freq(b1, m->ant_f);
+  dt_text(18, y + 24, &dt_font_title, T->strong, DT_LEFT, dt_strdup(b1));
+  p = cat(b1, "Wire factor "); p = dt_fmt_uint(p, m->ant_vf); cat(p, " %");
+  dt_text(18, y + 64, &dt_font_body, T->text, DT_LEFT, dt_strdup(b1));
+  dt_text(DT_W - 14, y + 66, &dt_font_small, T->muted, DT_RIGHT, "jog or FACTOR");
+  y += h;
+  static const char *const lbl[5] = {"DIPOLE, WHOLE", "EACH LEG", "QUARTER WAVE", "RADIALS", "FULL-WAVE LOOP"};
+  static const char *const sub[5] = {"", "", "vertical", "x 4 or more", ""};
+  for (int i = 0; i < 5; i++) {
+    ant_len_txt(b1, m->ant_len[i], m->ant_feet);
+    row(y, 40, lbl[i], dt_strdup(b1), i == 0 ? T->strong : T->text);
+    if (sub[i][0]) dt_text(18 + dt_text_width(&dt_font_body, lbl[i]) + 8, y + 15, &dt_font_small, T->muted, DT_LEFT, sub[i]);
+    y += 40;
+  }
+  wrap(18, y + 8, DT_W - 36, &dt_font_small, T->para, "Cut a little long, then press CHECK: SHORTEN or LENGTHEN on Antenna Check tells which way to trim.", 15);
+  soft_keys(m);
+}
 static void build_part(const dt_model_t *m) {
   char b1[48], b2[48], b3[48];
   int y = DT_STATUS_H, h = 100;
@@ -2797,6 +2827,7 @@ void dt_screen_build(const dt_model_t *m) {
 #ifdef DT_LITEVNA
     case DT_SCR_CHANNELS: status_bar(m); build_channels(m); soft_keys(m); break;
     case DT_SCR_PART:     status_bar(m); build_part(m); break;
+    case DT_SCR_ANT:      status_bar(m); build_ant(m); break;
 #endif
   }
 }
