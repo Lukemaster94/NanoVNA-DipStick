@@ -315,6 +315,31 @@ static void draw_text(const dt_prim_t *p) {
   }
 }
 
+#ifdef DT_GFX_INSPECT
+// The simulator's layout check reads the display list back: 0 rect, 1 text (s set, the box is where the ink lands), 2 anything else
+int dt_gfx_inspect(int i, int *x, int *y, int *w, int *h, const char **s) {
+  if (i < 0 || i >= n_prims) return -1;
+  const dt_prim_t *p = &prims[i];
+  *x = p->x; *y = p->y; *w = p->w; *h = p->h; *s = p->type == P_TEXT ? p->u.t.s : NULL;
+  if (p->type == P_TEXT) {
+    int pen = p->x, x0 = 32767, x1 = -32768, y0 = 32767, y1 = -32768;
+    for (const char *t = p->u.t.s; *t; t++) {
+      const dt_glyph_t *g = glyph(p->u.t.f, (uint8_t)*t);
+      if (!g) continue;
+      if (g->w && g->h) {
+        if (pen + g->xo < x0) x0 = pen + g->xo;
+        if (pen + g->xo + g->w > x1) x1 = pen + g->xo + g->w;
+        if (p->y + g->yo < y0) y0 = p->y + g->yo;
+        if (p->y + g->yo + g->h > y1) y1 = p->y + g->yo + g->h;
+      }
+      pen += g->adv;
+    }
+    if (x1 > x0) { *x = x0; *y = y0; *w = x1 - x0; *h = y1 - y0; }
+  }
+  return p->type == P_RECT ? 0 : p->type == P_TEXT ? 1 : 2;
+}
+#endif
+
 // Even-odd scanline fill, sampling each row at its center
 static void draw_poly(const dt_prim_t *p) {
   const int16_t *xy = &points[p->u.p.first];

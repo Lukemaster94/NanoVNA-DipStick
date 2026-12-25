@@ -106,6 +106,86 @@ static const dt_theme_t *T;
 // Curve points for dt_polyline (it copies them), kept off the small UI thread stack
 static int16_t dt_pts[2 * (DT_CHART_MAX + 1)];
 
+#ifdef DT_LITEVNA
+// The status bar for the LiteVNA 64. All cells at once (title, band, CAL, 75 ohm, EXT, battery) do not fit
+// next to a long title, so what does not fit goes in this order: the band (the chart carries it), the battery,
+// CAL OK, the long title in a shorter form, 75 ohm, EXT. NO CAL and STARTER stay while anything stays.
+static const char *status_title_short(const char *t) {
+  static const char *const from[] = {"ANTENNA CHECK", "R + jX CHART", "SMITH CHART", "SWR CHART", "MULTI-BAND SCAN", "NAME THIS RESULT", "COIL / CAPACITOR", "PORT EXTENSION", "CUSTOM RANGE", "SAVED RESULTS", "FILTER CHECK", "CHOKE CHECK"};
+  static const char *const to[]   = {"CHECK", "R + jX", "SMITH", "SWR", "SCAN", "NAME", "COIL / CAP", "EXTENSION", "RANGE", "SAVED", "FILTER", "CHOKE"};
+  for (unsigned i = 0; i < sizeof from / sizeof from[0]; i++) if (!strcmp(t, from[i])) return to[i];
+  if (!strncmp(t, "COMPARE", 7)) return "COMPARE";
+  return t;
+}
+static void status_bar(const dt_model_t *m) {
+  char buf[8];
+  int x = 26, h = DT_STATUS_H;
+  dt_rect(0, 0, 26, h - 1, T->accent);
+  dt_text(13, 4, &dt_font_bodyb, T->on_accent, DT_CENTER, "DT");
+  const char *title = m->title;
+  const char *calt = m->cal == 2 ? "STARTER" : m->cal == 1 ? "CAL OK" : m->cal == 0 ? "NO CAL" : NULL;
+  const char *extt = NULL;
+#ifdef DT_PORT_EXT
+  extt = m->ext_txt;
+#endif
+  const char *z75t = "75 " OHM;
+  bool sb = m->band != NULL, sbat = m->battery >= 0, scal = calt != NULL, sz = m->z75, sext = extt != NULL;
+  const char *btxt = NULL;
+  if (sbat) { char *e = dt_fmt_uint(buf, m->battery); e[0] = '%'; e[1] = 0; btxt = buf; }
+  for (int pass = 0; pass < 6; pass++) {
+    int need = 0;
+    int tw = dt_text_width(&dt_font_small, title) + 14 + (m->help ? 17 : 0);
+    if (sbat) need += dt_text_width(&dt_font_small, btxt) + 12;
+    if (sext) need += dt_text_width(&dt_font_small, extt) + 12;
+    if (sz)   need += dt_text_width(&dt_font_small, z75t) + 12;
+    if (scal) need += dt_text_width(&dt_font_small, calt) + 12;
+    if (sb)   need += dt_text_width(&dt_font_small, m->band) + 12;
+    if (x + tw + need <= DT_W - 2) break;
+    if (pass == 0) sb = false;
+    else if (pass == 1) sbat = false;
+    else if (pass == 2) { if (m->cal == 1) scal = false; }
+    else if (pass == 3) title = status_title_short(title);
+    else if (pass == 4) sz = false;
+    else sext = false;
+  }
+  int w = dt_text_width(&dt_font_small, title) + 14;
+  dt_text(x + 7, 5, &dt_font_small, T->accent_text, DT_LEFT, title);
+  if (m->help) {                                      // "?" in a box: tap the title for help
+    int hx = x + w - 2;
+    dt_frame(hx, 3, 15, 15, 1, T->muted);
+    dt_text(hx + 8, 4, &dt_font_small, T->muted, DT_CENTER, "?");
+    w += 17;
+  }
+  dt_vline(x + w, 0, h, 1, T->border);
+  int r = DT_W;
+  if (sbat) {
+    w = dt_text_width(&dt_font_small, btxt) + 12; r -= w;
+    dt_text(r + 6, 5, &dt_font_small, T->text, DT_LEFT, dt_strdup(btxt));
+    dt_vline(r, 0, h, 1, T->border);
+  }
+  if (sext) {                                         // a port extension is taken out: not the reading at the port
+    w = dt_text_width(&dt_font_small, extt) + 12; r -= w;
+    dt_text(r + 6, 5, &dt_font_small, T->warn, DT_LEFT, extt);
+    dt_vline(r, 0, h, 1, T->border);
+  }
+  if (sz) {
+    w = dt_text_width(&dt_font_small, z75t) + 12; r -= w;
+    dt_text(r + 6, 5, &dt_font_small, T->accent_text, DT_LEFT, z75t);
+    dt_vline(r, 0, h, 1, T->border);
+  }
+  if (scal) {
+    w = dt_text_width(&dt_font_small, calt) + 12; r -= w;
+    dt_text(r + 6, 5, &dt_font_small, m->cal == 1 ? T->text : T->warn, DT_LEFT, calt);
+    dt_vline(r, 0, h, 1, T->border);
+  }
+  if (sb) {
+    w = dt_text_width(&dt_font_small, m->band) + 12; r -= w;
+    dt_text(r + 6, 5, &dt_font_small, T->text, DT_LEFT, m->band);
+    dt_vline(r, 0, h, 1, T->border);
+  }
+  dt_hline(0, h - 1, DT_W, 1, T->border);
+}
+#else
 static void status_bar(const dt_model_t *m) {
   char buf[8];
   int x = 0, h = DT_STATUS_H;
@@ -171,6 +251,7 @@ static void status_bar(const dt_model_t *m) {
   }
   dt_hline(0, h - 1, DT_W, 1, T->border);
 }
+#endif
 
 static void tri_down(int cx, int cy, int s, dt_color_t c);
 static void tri_up(int cx, int cy, int s, dt_color_t c);
@@ -392,6 +473,18 @@ static void rating(int x_right, int y, int s, int n) {
   for (int i = 0; i < 5; i++) dt_rect(x + i * pitch, y, s, s, i < n ? on : off);
 }
 
+#ifdef DT_LITEVNA
+// A list row's label in the big type if it fits in maxw, else the bold and then the plain body type, else cut short with a dot
+static const char *fit_label(const char *s, int maxw, const dt_font_t **f) {
+  static const dt_font_t *fs[3] = {&dt_font_big, &dt_font_bodyb, &dt_font_body};
+  for (int i = 0; i < 3; i++) if (dt_text_width(fs[i], s) <= maxw) { *f = fs[i]; return s; }
+  *f = fs[2];
+  char b[48]; int n = (int)strlen(s);
+  if (n > 40) n = 40;
+  for (; n > 1; n--) { memcpy(b, s, n); b[n] = '.'; b[n + 1] = 0; if (dt_text_width(fs[2], b) <= maxw) return dt_strdup(b); }
+  return s;
+}
+#endif
 static void build_list(const dt_model_t *m, int row_h) {
   int y = DT_STATUS_H;
   // Lists don't scroll: if this one would run under the keys, tighten the rows
@@ -419,7 +512,16 @@ static void build_list(const dt_model_t *m, int row_h) {
       continue;
     }
 #endif
+#ifdef DT_LITEVNA
+    {                                                 // a label that would run into the value (or its rating) gets a smaller type, then loses its end
+      int rr = DT_W - 14 - (sel ? 16 : 0);
+      int lim = rr - x - (it->value ? dt_text_width(&dt_font_small, it->value) + (it->stars ? 67 : 0) + 8 : 0);
+      const dt_font_t *lf; const char *ll = fit_label(it->label, lim, &lf);
+      dt_text(x, y + (row_h - lf->height) / 2, lf, sel ? T->accent_text : T->text, DT_LEFT, ll);
+    }
+#else
     dt_text(x, y + (row_h - dt_font_big.height) / 2, &dt_font_big, sel ? T->accent_text : T->text, DT_LEFT, it->label);
+#endif
     int r = DT_W - 14;
     if (sel) { tri_right(r - 4, y + row_h / 2, 6, T->accent_text); r -= 16; }
 #if DT_SMALL
@@ -545,6 +647,9 @@ static void hold_button(int cx, int y, int w, int h, bool held) {
 }
 #endif
 
+#ifdef DT_LITEVNA
+static void marker_line(const dt_model_t *m, int x, int y, int h, int t, dt_color_t c, int lx, int ly);
+#endif
 static void build_check(const dt_model_t *m) {
   char b1[32], b2[32];
   // Hero row: big SWR
@@ -753,7 +858,11 @@ static void build_check(const dt_model_t *m) {
     }
     dt_polyline(pts, m->curve_n, 2, T->trace_color);
   }
+#ifdef DT_LITEVNA
+  if (ok) marker_line(m, graph_x(m, m->f_dip) - 1, G_Y, G_H, 2, T->strong, m->band_hi > m->band_lo ? graph_x(m, m->band_lo) + 4 : 0, G_Y + 3);
+#else
   if (ok) dt_vline(graph_x(m, m->f_dip) - 1, G_Y, G_H, 2, T->strong);
+#endif
 #ifdef DT_FREQ64
   bool ghz = axis_ghz(m);
   axis_fmt(b1, m->f0, ghz);
@@ -1196,7 +1305,12 @@ static void build_cal_done(const dt_model_t *m) {
          "Previous session restored. A pending journal may need recovery. REDO to retry calibration.", 18);
 #else
     dt_text(80, 76, &dt_font_small, T->muted, DT_LEFT, DT_SMALL ? "Flash didn't keep it" : "Measured, but flash didn't keep it");
-    wrap(18, 112, DT_W - 36, &dt_font_body, T->para, DT_SMALL
+#ifdef DT_LITEVNA
+#define DT_FLASH_SHORT 1                           // the H4 chip's 128 KB flash text is not for this unit
+#else
+#define DT_FLASH_SHORT DT_SMALL
+#endif
+    wrap(18, 112, DT_W - 36, &dt_font_body, T->para, DT_FLASH_SHORT
          ? "The calibration works until you switch off, but it did not save. Try once more; if it fails again, please open an issue on GitHub." :
          "The calibration works until you switch off, but it did not save. On H4s whose chip reports 128 KB of flash, "
          "the upper flash is not guaranteed. Try once more; if it fails again, please open an issue on GitHub.", 18);
@@ -1406,6 +1520,38 @@ static int chart_x(const dt_model_t *m, int i) {
 }
 
 // Frame, band shading, band edges and frequency labels shared by SWR and R/X
+#ifdef DT_LITEVNA
+// Where the band's name sits: Loss / Gain writes its "0 dB" in the top left corner, and the SWR chart its top
+// scale value ("10" on a range of your own, which starts at the left edge): a band that starts there goes one row lower
+static int chart_label_y(const dt_model_t *m, int bx0) {
+  int ny = DT_CHART_PY + 3;
+#ifdef DT_S21
+  if (m->chart == DT_CHART_LOSS && bx0 < DT_CHART_PX + 40) ny = DT_CHART_PY + 16;
+#endif
+  if (m->chart == DT_CHART_SWR && bx0 < DT_CHART_PX + 40) ny = DT_CHART_PY + 16;
+  return ny;
+}
+
+// The marker's line, left out where the band's name is written (it is drawn after the name and would run through it)
+static void marker_line(const dt_model_t *m, int x, int y, int h, int t, dt_color_t c, int lx, int ly) {
+#ifdef DT_LITEVNA
+  if (m->band && m->band_hi > m->band_lo) {
+    int lw = dt_text_width(&dt_font_small, m->band);
+    if (x + t > lx - 1 && x < lx + lw + 1) {
+      if (ly - y > 0) dt_vline(x, y, ly - y, t, c);
+      int ly1 = ly + 13;
+      if (y + h - ly1 > 0) dt_vline(x, ly1, y + h - ly1, t, c);
+      return;
+    }
+  }
+#else
+  (void)m; (void)lx; (void)ly;
+#endif
+  dt_vline(x, y, h, t, c);
+}
+
+#endif
+
 static void chart_frame(const dt_model_t *m) {
   int x0 = DT_CHART_PX, y0 = DT_CHART_PY, w = DT_CHART_PW, h = DT_CHART_PH;
   if (m->band_hi > m->band_lo) {
@@ -1415,9 +1561,13 @@ static void chart_frame(const dt_model_t *m) {
     dt_vline(bx1, y0, h, 1, T->accent);
     // Loss / Gain writes its "0 dB" in the top left corner: a band that starts at the left edge (the Custom
     // range is swept as typed, so it fills the whole chart) puts its name one row lower, not on top of it
+#ifdef DT_LITEVNA
+    int ny = chart_label_y(m, bx0);
+#else
     int ny = y0 + 3;
 #ifdef DT_S21
     if (m->chart == DT_CHART_LOSS && bx0 < x0 + 40) ny = y0 + 16;
+#endif
 #endif
     if (m->band) dt_text(bx0 + 4, ny, &dt_font_small, T->accent_text, DT_LEFT, m->band);
   }
@@ -1437,7 +1587,13 @@ static void chart_frame(const dt_model_t *m) {
 
 static void chart_marker(const dt_model_t *m) {
   if (m->chart_n < 2) return;
+#ifdef DT_LITEVNA
+  int ml = DT_CHART_PX, my = DT_CHART_PY + 3;
+  if (m->band_hi > m->band_lo) { int bx0 = graph_x(m, m->band_lo) - G_X + DT_CHART_PX; ml = bx0 + 4; my = chart_label_y(m, bx0); }
+  marker_line(m, chart_x(m, m->mk), DT_CHART_PY, DT_CHART_PH, 1, T->strong, ml, my);
+#else
   dt_vline(chart_x(m, m->mk), DT_CHART_PY, DT_CHART_PH, 1, T->strong);
+#endif
 }
 
 static int swr_chart_y(float v, float top) {
@@ -1462,6 +1618,9 @@ static void build_swr_chart(const dt_model_t *m) {
   for (int g = 2; g < top; g += top > 5 ? 2 : 1) {
     if (g != 2) dt_hline(DT_CHART_PX, SY(g), DT_CHART_PW, 1, T->rule);
     char b[4] = {(char)('0' + g), 0};
+#ifdef DT_LITEVNA
+    if (g == 2) continue;                              // "2:1" is written there, over this "2"
+#endif
     dt_text(DT_CHART_PX + 4, SY(g) - 13, &dt_font_small, T->muted, DT_LEFT, dt_strdup(b));
   }
   dt_hdash(DT_CHART_PX, SY(2), DT_CHART_PW, 1, 4, 3, T->two_line);
@@ -1528,12 +1687,17 @@ static void build_rx_chart(const dt_model_t *m) {
 #ifdef DT_S21
 // What a PORT 2 screen says when it cannot measure yet: the band's calibration has no THRU step
 // (need 1), or nothing calibrated covers the band (need 2)
+#ifdef DT_LITEVNA
+#define DT_NEED_PD 30                                  // three lines of the text must end inside the card (116) above the chart
+#else
+#define DT_NEED_PD 34
+#endif
 static void s21_need(const dt_model_t *m, int y) {
   dt_text(18, y, &dt_font_big, T->warn, DT_LEFT, m->s21_need == 1 ? "Needs the THRU step" : "Not calibrated");
-  int h = wrap(18, y + 34, DT_W - 36, &dt_font_body, T->para, m->s21_need == 1 ?
+  int h = wrap(18, y + DT_NEED_PD, DT_W - 36, &dt_font_body, T->para, m->s21_need == 1 ?
                "PORT 1 and PORT 2 have not been calibrated together. Press THRU: one reading, with a cable joining the two ports." :
                "No calibration covers this band. Press CAL: the three steps on PORT 1, then the THRU step.", 18);
-  if (m->s21_need == 1 && m->s21_cal) row(y + 34 + h + 14, 29, "IT IS ADDED TO", m->s21_cal, T->text);
+  if (m->s21_need == 1 && m->s21_cal) row(y + DT_NEED_PD + h + 14, 29, "IT IS ADDED TO", m->s21_cal, T->text);
 }
 
 // A reading over 0 dB is a gain only from half a dB up: a bare cable can read +0.1 dB, and that
@@ -1613,7 +1777,11 @@ static void build_chart(const dt_model_t *m) {
   bool ok = m->chart_n >= 2;
 #ifdef DT_S21
   if (m->chart == DT_CHART_LOSS) {                    // the marker's loss or gain, and the least loss in the sweep
+#ifdef DT_LITEVNA
+    if (m->s21_need) { s21_need(m, y + 6); soft_keys(m); return; }
+#else
     if (m->s21_need) { s21_need(m, y + 12); soft_keys(m); return; }
+#endif
     dt_text(18, y + 6, &dt_font_small, T->muted, DT_LEFT, "MARKER");
 #ifdef DT_LITEVNA
     if (ok) hold_button(DT_W / 2, y + 2, 92, 20, m->hold);
@@ -1706,7 +1874,11 @@ static void build_filter(const dt_model_t *m) {
   char b1[48], b2[48], *p;
   int y = DT_STATUS_H, h = 100;
   static const char *const kind[] = {"", "", "NO FILTER SHAPE", "BAND-PASS", "LOW-PASS", "HIGH-PASS", "NOTCH"};
+#ifdef DT_LITEVNA
+  if (m->s21_need) { highlight(y, h, T->warn); s21_need(m, y + 6); soft_keys(m); return; }
+#else
   if (m->s21_need) { highlight(y, h, T->warn); s21_need(m, y + 12); soft_keys(m); return; }
+#endif
   highlight(y, h, T->accent);
   if (m->fl_busy) {
     dt_text(18, y + 40, &dt_font_big, T->muted, DT_LEFT, "Measuring...");
@@ -2152,8 +2324,16 @@ static void build_namekb(const dt_model_t *m) {
   highlight(y, h, T->accent);
   const char *t = m->kb_text ? m->kb_text : "";
   int n = (int)strlen(t);
+#ifdef DT_LITEVNA
+  const dt_font_t *nf = &dt_font_title;               // fourteen wide letters do not fit the box in the big type: a smaller one
+  if (*t && 18 + dt_text_width(nf, t) + 2 + 14 > DT_W - 14) nf = &dt_font_big;
+  if (*t && 18 + dt_text_width(nf, t) + 2 + 14 > DT_W - 14) nf = &dt_font_bodyb;
+  dt_text(18, y + 10 + (dt_font_title.height - nf->height) / 2, nf, *t ? T->strong : T->muted, DT_LEFT, *t ? t : "Type a name");
+  if (n < m->kb_max) dt_rect(18 + (*t ? dt_text_width(nf, t) + 2 : 0), y + 46, 14, 3, T->accent_text);   // where the next letter goes
+#else
   dt_text(18, y + 10, &dt_font_title, *t ? T->strong : T->muted, DT_LEFT, *t ? t : "Type a name");
   if (n < m->kb_max) dt_rect(18 + (*t ? dt_text_width(&dt_font_title, t) + 2 : 0), y + 46, 14, 3, T->accent_text);   // where the next letter goes
+#endif
   char c[24], *p = dt_fmt_uint(c, (uint32_t)n); p = cat(p, " of "); p = dt_fmt_uint(p, m->kb_max); cat(p, " characters");
   dt_text(DT_W - 14, y + h - 20, &dt_font_small, T->muted, DT_RIGHT, dt_strdup(c));
   for (int i = 0; i < DT_KB_COUNT; i++) {

@@ -56,6 +56,11 @@ void lcd_set_flip(bool flip);
 #ifdef DT_LITEVNA
 #define DT_NAME_LEN    14                // the longest name for a saved result
 #endif
+#ifdef DT_LITEVNA
+#define DT_TOO_HIGH "Too high for this unit"
+#else
+#define DT_TOO_HIGH "Too high for the H4"
+#endif
 enum { V_MENU, V_CHECK, V_MULTI, V_GROUPS, V_BANDS, V_CAL_SETUP, V_CAL_STEP, V_CAL_DONE, V_SETTINGS, V_ABOUT, V_SAVED, V_TUNE, V_KEYPAD, V_CHART, V_CABLE, V_HELP, V_CABLE_TBL, V_COAXT, V_ADV,
        V_CUSTOM,     // V_CUSTOM: BANDS > Custom range (only with DT_CUSTOM_RANGE)
        V_FILTER, V_CHOKE      // Filter Check and Choke Check on PORT 2 (only with DT_S21)
@@ -889,9 +894,13 @@ static const char *const dt_menu_notes[] = {
   "One frequency, live: SWR, impedance and L or C. For adjusting a tuner, a whip or a match.",
   "SWR across the band with a marker. Jog moves it, tap the chart to jump.",
   "Length, loss and open or shorted far end of a coax run. Leave the far end open.",
+#ifdef DT_LITEVNA
+  "Results you saved in Antenna Check, with a name if you like. Lay one over a live sweep to see what changed.",
+#else
   "Results you saved in Antenna Check. Lay one over a live sweep to see what changed.",
+#endif
 #if defined(DT_LITEVNA) && defined(DT_S21)
-  "Step-by-step open, short and load calibration on PORT 1, plus an optional THRU step for the PORT 2 tests.",
+  "Open, short and load calibration on PORT 1, in any order, plus an optional THRU step for the PORT 2 tests.",
 #ifdef DT_LITEVNA
   "The Smith and R + jX charts, Coax Test, Coil / Capacitor, and Loss / Gain, Filter Check and Choke Check between PORT 1 and PORT 2.",
 #else
@@ -901,7 +910,11 @@ static const char *const dt_menu_notes[] = {
   "Step-by-step open, short and load calibration on PORT 1.",
   "The Smith and R + jX charts and Coax Test, for when you want more than SWR.",
 #endif
+#ifdef DT_LITEVNA
+  "Theme, brightness, screen orientation, jog direction, touch calibration, cal sets on the SD card and more.",
+#else
   "Theme, brightness, screen orientation, jog direction, touch calibration and SD backup.",
+#endif
 };
 _Static_assert(sizeof dt_menu_notes / sizeof dt_menu_notes[0] == M_COUNT, "one note per main menu entry");
 static const char *const dt_adv_notes[] = {
@@ -934,7 +947,7 @@ static const char *dt_help_text(uint8_t view) {
 #else
                           "#GETTING AROUND\nRoll the jog to move (hold it to keep going), push it to open. Hold the push to go back. You can also tap rows and the keys along the bottom. Tap a title with a ? for its help page.\n"
 #endif
-#ifdef DT_V2
+#if defined(DT_V2) && !defined(DT_LITEVNA)
                           "#FIRST TIME\nCalibrate once per range with the OPEN, SHORT and LOAD from the box. Until then no reading can be trusted.";
 #else
                           "#FIRST TIME\nCalibrate once per range with the OPEN, SHORT and LOAD from the box. Until then the built-in STARTER calibrations give rough readings.";
@@ -949,7 +962,7 @@ static const char *dt_help_text(uint8_t view) {
 #endif
                           "#TRIMMING\nSHORTEN: the dip is below your target, so the antenna is too long. LENGTHEN: it is too short.\n"
                           #ifdef DT_LITEVNA
-                          "#KEYS\nBAND opens the list, SAVE keeps the result to compare later, HOLD freezes the reading.";
+                          "#KEYS\nBAND picks another band. SAVE keeps the result to compare later. HOLD freezes the reading.";
 #else
                           "#KEYS\nThe arrows step bands, BAND opens the list, SAVE keeps the result to compare later.";
 #endif
@@ -992,18 +1005,30 @@ static const char *dt_help_text(uint8_t view) {
 #ifdef DT_S21
     if (U.chart == DT_CHART_LOSS)
                    return "#LOSS / GAIN\nWhat gets from PORT 1 to PORT 2, in dB: 0 is everything, " MINUS "20 is a hundredth of the power. Above 0 is gain. For filters, attenuators, cable loss and chokes.\n"
+#ifdef DT_LITEVNA
+                          "Roll the jog to move the marker or tap the chart. WIDE shows a third to three times the band's frequency, BAND the band itself. The arrows step to the next band, or push the jog to pick one. FILTER reads the curve for you.\n"
+#else
                           "Roll the jog to move the marker or tap the chart. WIDE shows a third to three times the band's frequency, BAND the band itself. Push the jog for another band. FILTER reads the curve for you.\n"
+#endif
                           "#THRU\nThe ports must be calibrated together once: join PORT 1 to PORT 2 with the cables you will use, and nothing between. THRU asks for it.\n"
+#ifdef DT_LITEVNA
+                          "Below about " MINUS "60 dB the screen says 'over 60 dB': that is too weak to tell from nothing.";
+#else
                           "The H4 cannot tell less than about " MINUS "60 dB from nothing (less above 300 MHz).";
+#endif
 #endif
                    return "#CHARTS\nSWR, Smith and R + jX across the band. Roll the jog to move the marker or tap the chart; its readings are at the top.\nPush the jog or press CHART for the next chart. "
 #if defined(DT_LITEVNA) && defined(DT_BAND_PICK)
-                          "BAND opens the list of bands.\n"
+                          "BAND opens the list of bands. HOLD, on the top card, freezes the sweep.\n"
 #else
                           "The arrows step bands.\n"
 #endif
                           "On the Smith chart the green circle is SWR 2:1: inside it is under 2.";
+#ifdef DT_LITEVNA
+  case V_SAVED:    return "#SAVED RESULTS\nResults you saved in Antenna Check. Tap one, or press COMPARE, to lay its curve under a live sweep and see what your last change did. NAME gives it a name, DELETE removes it.";
+#else
   case V_SAVED:    return "#SAVED RESULTS\nResults you saved in Antenna Check. Select one to lay its curve under a live sweep and see what your last change did.";
+#endif
 #ifdef DT_CUSTOM_RANGE
   case V_CUSTOM:   return "#CUSTOM RANGE\nA band of your own, for a frequency that is not in the lists. Tap Start and End to type them, then Use this range.\n"
                           "Antenna Check, the charts and Tune Mode then work on it, and the sweep shows exactly what you typed.\n"
@@ -1019,7 +1044,9 @@ static const char *dt_help_text(uint8_t view) {
   case V_SETTINGS: return "#SETTINGS\nReference 75 " OHM " is for TV coax and 75 " OHM " antennas: SWR and the Smith chart are worked out against 75 " OHM ". Calibrate with your normal 50 " OHM " LOAD as usual.\n"
                           "#ITU REGION\nPicks the IARU band plan for Antenna Check MODE targets and for band edges that differ by region (40m, 80m, 160m, 2m, 70cm). Region 2 is the Americas default.\n"
                           "#TOUCH CALIBRATION\nUse the stylus or a fingernail, not a fingertip, or taps land a little off.\n"
-#ifndef DT_V2
+#ifdef DT_LITEVNA
+                          "#CAL SETS\nSets of calibrations on the SD card, for example the unit alone and with cables."
+#elif !defined(DT_V2)
                           "#SD CARD\nBack up to SD copies every calibration to the card's DIPSTICK folder."
 #endif
                           ;
@@ -2016,7 +2043,11 @@ static void dt_build_model(void) {
       M.items[i].value_warn = r->swr100 > 200;
     }
     M.n_items = n;
+#ifdef DT_LITEVNA
+    M.note = n ? "NAME gives a result a name. COMPARE lays the saved curve under a live sweep of the same band. The newest 10 are kept."
+#else
     M.note = n ? "COMPARE lays the saved curve under a live sweep of the same band. The newest 10 are kept."
+#endif
                : "Nothing saved yet. In Antenna Check, press SAVE to keep a result to compare against later.";
     M.key_wide_last = 1;
     // Armed: "CONFIRM", not "DELETE?": the key font (dt_font_bodyb) has no '?', which vanished
@@ -2114,11 +2145,17 @@ static void dt_render(void) {
   dt_build_model();
   DT_STEP(" model ok scr%d stars%d", M.screen, M.stars);
   dt_screen_build(&M);
+#ifdef DT_LAYOUT_HOOK
+  DT_LAYOUT_HOOK();                                // the simulator checks the layout of every screen it draws
+#endif
   DT_STEP(" built %d prims ovf%d", dt_gfx_prim_count(), dt_gfx_overflow());
 #ifdef DT_PERF
   uint32_t pt1 = DT_CYC();
 #endif
   dt_gfx_render(0, DT_H, spi_buffer, SPI_BUFFER_SIZE, dt_flush);
+#ifdef DT_LAYOUT_AFTER
+  DT_LAYOUT_AFTER();
+#endif
 #ifdef DT_PERF
   { dt_perf_t *r = &dt_perf[dt_perf_n++ & 7]; r->view = U.view; r->build = pt1 - pt0; r->total = DT_CYC() - pt0;
     r->spi = dt_perf_spi; r->sent = dt_perf_sent; r->skipped = (uint8_t)dt_gfx_skipped; }
@@ -4010,7 +4047,7 @@ static void dt_kp_enter(uint32_t unit) {
 #ifdef DT_V2
       U.kp_err = f && f < DT_KP_MIN ? "Too low: 10 kHz or more" : "Too high for this unit";
 #else
-      U.kp_err = dt_kp_low(f) ? "Too low: 10 kHz or more" : "Too high for the H4";
+      U.kp_err = dt_kp_low(f) ? "Too low: 10 kHz or more" : DT_TOO_HIGH;
 #endif
       U.dirty = true;
       return;
@@ -4028,7 +4065,7 @@ static void dt_kp_enter(uint32_t unit) {
 #ifdef DT_V2
     if (f < DT_KP_MIN || f > FREQUENCY_MAX) { U.kp_err = f && f < DT_KP_MIN ? "Too low: 10 kHz or more" : "Too high for this unit"; U.dirty = true; return; }
 #else
-    if (f < DT_KP_MIN || f > FREQUENCY_MAX) { U.kp_err = dt_kp_low(f) ? "Too low: 10 kHz or more" : "Too high for the H4"; U.dirty = true; return; }
+    if (f < DT_KP_MIN || f > FREQUENCY_MAX) { U.kp_err = dt_kp_low(f) ? "Too low: 10 kHz or more" : DT_TOO_HIGH; U.dirty = true; return; }
 #endif
     if (f < frequency0 || f > frequency1) { dt_goto_freq(f); return; }
 #else
@@ -4043,7 +4080,7 @@ static void dt_kp_enter(uint32_t unit) {
 #ifdef DT_V2
     U.kp_err = f && f < DT_KP_MIN ? "Too low: 10 kHz or more" : "Too high for this unit";
 #else
-    U.kp_err = dt_kp_low(f) ? "Too low: 10 kHz or more" : "Too high for the H4";
+    U.kp_err = dt_kp_low(f) ? "Too low: 10 kHz or more" : DT_TOO_HIGH;
 #endif
     U.dirty = true;
     return;
