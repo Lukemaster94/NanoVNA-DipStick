@@ -38,21 +38,11 @@ const dt_theme_t dt_themes[DT_THEME_COUNT] = {
     DT_RGB(0,0,0),       DT_RGB(77,163,255), DT_RGB(255,158,27),  DT_RGB(255,158,27),  DT_RGB(26,20,10),
     DT_RGB(44,92,140),   DT_RGB(235,100,20),  DT_RGB(255,179,71) },
 #ifdef DT_LITEVNA
-  { "PURPLE 1",   // violet: less blue, more red than max13's single PURPLE
-    DT_RGB(24,0,40), DT_RGB(48,8,72), DT_RGB(232,208,248), DT_RGB(248,244,248), DT_RGB(168,128,200),
-    DT_RGB(216,192,232), DT_RGB(120,48,160), DT_RGB(72,24,104), DT_RGB(184,64,248), DT_RGB(224,144,255),
-    DT_RGB(24,0,40), DT_RGB(48,224,128), DT_RGB(255,156,24), DT_RGB(224,144,255), DT_RGB(56,8,88),
-    DT_RGB(48,120,88), DT_RGB(255,80,64), DT_RGB(255,208,0) },
-  { "PURPLE 2",   // purple towards magenta
+  { "PURPLE",   // purple towards magenta (picked on the unit out of three)
     DT_RGB(32,0,40), DT_RGB(64,8,72), DT_RGB(240,208,240), DT_RGB(248,244,248), DT_RGB(184,120,192),
     DT_RGB(224,192,224), DT_RGB(144,40,152), DT_RGB(88,16,104), DT_RGB(208,48,240), DT_RGB(240,128,248),
     DT_RGB(32,0,40), DT_RGB(48,224,128), DT_RGB(255,156,24), DT_RGB(240,128,248), DT_RGB(72,8,80),
     DT_RGB(48,120,88), DT_RGB(255,80,64), DT_RGB(255,208,0) },
-  { "PURPLE 3",   // magenta
-    DT_RGB(40,0,32), DT_RGB(80,8,64), DT_RGB(248,208,232), DT_RGB(248,244,248), DT_RGB(200,112,176),
-    DT_RGB(232,192,216), DT_RGB(168,32,128), DT_RGB(104,16,80), DT_RGB(240,32,200), DT_RGB(255,112,216),
-    DT_RGB(40,0,32), DT_RGB(48,224,128), DT_RGB(255,156,24), DT_RGB(255,112,216), DT_RGB(88,8,64),
-    DT_RGB(48,120,88), DT_RGB(255,88,48), DT_RGB(255,208,0) },
 #endif
 };
 
@@ -582,9 +572,7 @@ static void build_list(const dt_model_t *m, int row_h) {
           { DT_RGB(46, 224, 127),  DT_RGB(255, 208, 0),  DT_RGB(255, 82, 70),  DT_RGB(255, 158, 27) },
           { DT_RGB(77, 163, 255),  DT_RGB(240, 228, 66), DT_RGB(235, 100, 20), DT_RGB(214, 130, 180) },
 #ifdef DT_LITEVNA
-          { DT_RGB(46, 224, 127),  DT_RGB(255, 208, 0),  DT_RGB(255, 82, 70),  DT_RGB(255, 158, 27) },   // PURPLE 1, 2, 3
-          { DT_RGB(46, 224, 127),  DT_RGB(255, 208, 0),  DT_RGB(255, 82, 70),  DT_RGB(255, 158, 27) },
-          { DT_RGB(46, 224, 127),  DT_RGB(255, 208, 0),  DT_RGB(255, 82, 70),  DT_RGB(255, 158, 27) },
+          { DT_RGB(46, 224, 127),  DT_RGB(255, 208, 0),  DT_RGB(255, 82, 70),  DT_RGB(255, 158, 27) },   // PURPLE
 #endif
         };
         int th = (int)(T - dt_themes);
@@ -2705,9 +2693,7 @@ static dt_color_t ch_color(float swr) {
     { DT_RGB(46, 224, 127),  DT_RGB(255, 208, 0),  DT_RGB(255, 82, 70) },
     { DT_RGB(77, 163, 255),  DT_RGB(240, 228, 66), DT_RGB(235, 100, 20) },
 #ifdef DT_LITEVNA
-    { DT_RGB(46, 224, 127),  DT_RGB(255, 208, 0),  DT_RGB(255, 82, 70) },   // PURPLE 1, 2, 3
-    { DT_RGB(46, 224, 127),  DT_RGB(255, 208, 0),  DT_RGB(255, 82, 70) },
-    { DT_RGB(46, 224, 127),  DT_RGB(255, 208, 0),  DT_RGB(255, 82, 70) },
+    { DT_RGB(46, 224, 127),  DT_RGB(255, 208, 0),  DT_RGB(255, 82, 70) },   // PURPLE
 #endif
   };
   int th = (int)(T - dt_themes);
