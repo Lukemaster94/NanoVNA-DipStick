@@ -37,10 +37,14 @@ typedef uint32_t dt_hz_t;
 typedef struct {
   const char *name;
   dt_color_t bg, panel, text, strong, muted, para, border, rule, accent, accent_text,
-             on_accent, good, warn, trace_color, band_fill, two_line, bad;   // bad: errors (card missing, calibration wrong, nothing read)
+             on_accent, good, warn, trace_color, band_fill, two_line, bad, done;   // bad: errors (card missing, calibration wrong, nothing read)
 } dt_theme_t;
 
+#ifdef DT_LITEVNA
+#define DT_THEME_COUNT 6                    // + PURPLE (LiteVNA 64); the other models keep their five
+#else
 #define DT_THEME_COUNT 5
+#endif
 extern const dt_theme_t dt_themes[DT_THEME_COUNT];
 
 enum {
