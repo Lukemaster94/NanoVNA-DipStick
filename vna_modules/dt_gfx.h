@@ -65,6 +65,9 @@ void dt_hdash(int x, int y, int w, int t, int on, int off, dt_color_t c);
 void dt_vdash(int x, int y, int h, int t, int on, int off, dt_color_t c);
 void dt_poly(const int16_t *xy, int n, dt_color_t c);                 // filled polygon, n points
 void dt_polyline(const int16_t *xy, int n, int thick, dt_color_t c);  // open line, n points
+#ifdef DT_LITEVNA
+void dt_aapath(const int16_t *q, int n, int thick4, dt_color_t c);    // smooth open line: q and thick4 in quarter pixels
+#endif
 // 1-bit image (n x n modules, rows of `stride` bytes, MSB first, 1 = drawn), each module scale x scale px
 void dt_bits(int x, int y, const uint8_t *bits, int n, int stride, int scale, dt_color_t c);
 // Text: y is the top of the font's line box; x is the anchor for the alignment

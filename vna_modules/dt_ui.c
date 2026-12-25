@@ -331,6 +331,9 @@ static struct {
   // PORT 2 screens. (Choke Check keeps its rows in the multi-band scan's arrays: multi_state
   // (1 measured), multi_swr for the dB and multi_f for the ohms.)
   int8_t thru_slot;                    // the calibration the THRU step is added to
+#if defined(DT_LITEVNA) && defined(DT_S21)
+  uint8_t conn;                        // 1 / 2: Loss / Gain or Choke Check shows a connect page before the first measurement
+#endif
   uint8_t thru_ret;                    // the PORT 2 screen that asked for the THRU step (0: the calibration steps did)
   uint8_t s21_wide;                    // Loss / Gain shows the wide sweep
   uint8_t s21_need;                    // as M.s21_need, for the screen that is open
@@ -448,6 +451,14 @@ static void dt_tune_leave(void);
 static int dt_sd_restore(uint8_t mark);
 static float dt_cx_len_m(void);
 static bool dt_cx_vf_ok(void);
+#if defined(DT_LITEVNA) && defined(DT_S21)
+// The connect page comes first when nothing stands in the way of measuring (a THRU step or a calibration still needed goes first)
+#define DT_CONN_SET(n) do { if (!U.s21_need) U.conn = (n); } while (0)
+#define DT_CONN_ON (U.conn != 0)
+#else
+#define DT_CONN_SET(n) do { } while (0)
+#define DT_CONN_ON 0
+#endif
 static void dt_go(uint8_t view, uint8_t sel) {
   if (view != U.view) DT_LOG("view %d -> %d", U.view, view);
   if (U.view == V_TUNE && view != V_TUNE && view != V_KEYPAD && view != V_HELP) dt_tune_leave();   // keypad and help stay in Tune Mode
@@ -460,6 +471,9 @@ static void dt_go(uint8_t view, uint8_t sel) {
   }
 #endif
   U.cab_pick = 0;
+#if defined(DT_LITEVNA) && defined(DT_S21)
+  U.conn = 0;
+#endif
 #ifdef DT_SCAN_GROUPS
   if (view != V_GROUPS) U.scan_pick = 0;
 #endif
@@ -750,8 +764,13 @@ static const char *const dt_menu_notes[] = {
   "SWR across the band with a marker. Jog moves it, tap the chart to jump.",
   "Length, loss and open or shorted far end of a coax run. Leave the far end open.",
   "Results you saved in Antenna Check. Lay one over a live sweep to see what changed.",
+#if defined(DT_LITEVNA) && defined(DT_S21)
+  "Step-by-step open, short and load calibration on PORT 1, plus an optional THRU step for the PORT 2 tests.",
+  "The Smith and R + jX charts, Coax Test, and Loss / Gain, Filter Check and Choke Check between PORT 1 and PORT 2.",
+#else
   "Step-by-step open, short and load calibration on PORT 1.",
   "The Smith and R + jX charts and Coax Test, for when you want more than SWR.",
+#endif
   "Theme, brightness, screen orientation, jog direction, touch calibration and SD backup.",
 };
 _Static_assert(sizeof dt_menu_notes / sizeof dt_menu_notes[0] == M_COUNT, "one note per main menu entry");
@@ -903,6 +922,15 @@ static void dt_build_model(void) {
                U.view != V_COAXT && U.view != V_FILTER && U.view != V_CHOKE && !(U.view == V_CHART && U.chart == DT_CHART_LOSS);
     if (ps && s11) { char *p = dt_cat(et, "EXT "); p = dt_fmt_fixed(p, ps / 1000.0f, 1); dt_cat(p, " ns"); M.ext_txt = et; } }
 #endif
+#if defined(DT_LITEVNA) && defined(DT_S21)
+  if (U.conn) {                                    // the connect page: nothing else of the screen behind it is built
+    M.screen = DT_SCR_CONNECT; M.conn = U.conn; M.help = 0;
+    M.title = U.conn == 2 ? "CHOKE CHECK" : "LOSS / GAIN";
+    M.cal = dt_cal_state();
+    dt_set_keys("BACK", "START", NULL, NULL); M.key_wide_last = 1;
+    return;
+  }
+#endif
   switch (U.view) {
   case V_HELP:
     M.screen = DT_SCR_HELP; M.title = "HELP";
@@ -934,7 +962,11 @@ static void dt_build_model(void) {
       if (n) { char *p = dt_fmt_uint(cnt, n); strcpy(p, " saved"); M.items[M_SAVED].value = cnt; }
       else M.items[M_SAVED].value = "none"; }
     M.items[M_SWR].value = dt_band >= 0 ? dt_bands[dt_band].name : NULL;
+#if defined(DT_LITEVNA) && defined(DT_S21)
+    M.items[M_ADV].value = "charts, tests";
+#else
     M.items[M_ADV].value = "charts, coax";
+#endif
     M.items[M_CAL].value = !any_cal ? "START HERE" : dt_cal_state() == 1 ? "OK" : "NEEDED";
     M.items[M_CAL].value_good = any_cal && dt_cal_state() == 1;
     M.items[M_CAL].value_warn = !M.items[M_CAL].value_good;
@@ -952,7 +984,11 @@ static void dt_build_model(void) {
   case V_ADV: {
 #ifdef DT_S21
     static const char *const labels[A_COUNT] = {"Smith Chart", "R + jX Chart", "Coax Test", "Loss / Gain", "Filter Check", "Choke Check"};
+#ifdef DT_LITEVNA
+    M.items[A_LOSS].value = M.items[A_FILTER].value = M.items[A_CHOKE].value = "PORT 1 + 2";   // they use both ports
+#else
     M.items[A_LOSS].value = M.items[A_FILTER].value = M.items[A_CHOKE].value = "PORT 2";
+#endif
 #else
     static const char *const labels[A_COUNT] = {"Smith Chart", "R + jX Chart", "Coax Test"};
 #endif
@@ -1747,9 +1783,9 @@ bool dt_ui_draw(uint16_t redraw) {
     dt_analyze(&U.res);
     U.have = true;
 #ifdef DT_BAND_RC_FIRST
-    if (U.view == V_CHECK || U.view == V_CHART || U.view == V_CHAN) U.dirty = true;
+    if ((U.view == V_CHECK || U.view == V_CHART || U.view == V_CHAN) && !DT_CONN_ON) U.dirty = true;
 #else
-    if (U.view == V_CHECK || U.view == V_CHART) U.dirty = true;
+    if ((U.view == V_CHECK || U.view == V_CHART) && !DT_CONN_ON) U.dirty = true;
 #endif
     // Save the band picked with the arrows once it has stayed for 5 s, so
     // stepping through several bands is one flash write, not one per press
@@ -3399,6 +3435,9 @@ static void dt_touch_calibrate(void) {
 }
 
 static void dt_select(void) {
+#if defined(DT_LITEVNA) && defined(DT_S21)
+  if (U.conn) { U.conn = 0; U.dirty = true; return; }   // START
+#endif
   switch (U.view) {
   case V_HELP: dt_back(); break;
   case V_CABLE_TBL: dt_back(); break;
@@ -3423,9 +3462,9 @@ static void dt_select(void) {
     if (U.sel == A_COAXT) { U.cx_step = 0; U.cx_err = 0; if (!U.cx_lstep) U.cx_lstep = 1; dt_go(V_COAXT, 0); }
     else if (U.sel < A_COAXT) { U.chart_adv = 1; dt_chart_open(DT_CHART_SMITH + U.sel - A_SMITH); }
 #ifdef DT_S21
-    else if (U.sel == A_LOSS)   dt_s21_open(V_CHART);
+    else if (U.sel == A_LOSS)   { dt_s21_open(V_CHART); DT_CONN_SET(1); }
     else if (U.sel == A_FILTER) dt_s21_open(V_FILTER);
-    else if (U.sel == A_CHOKE)  dt_s21_open(V_CHOKE);
+    else if (U.sel == A_CHOKE)  { dt_s21_open(V_CHOKE); DT_CONN_SET(2); }
 #endif
     break;
 #ifdef DT_S21
@@ -3572,6 +3611,9 @@ static bool dt_jog_sets_value(void) {
 }
 
 static void dt_move(int dir) {
+#if defined(DT_LITEVNA) && defined(DT_S21)
+  if (U.conn) return;
+#endif
   if (U.view == V_TUNE) { dt_tune_move(dir); return; }
   if (U.view == V_COAXT) {                         // jog sets the real length
     if (U.cx_step != 0) return;
@@ -3633,6 +3675,9 @@ static void dt_move(int dir) {
 
 // Soft key k pressed on the current view
 static void dt_key(int k) {
+#if defined(DT_LITEVNA) && defined(DT_S21)
+  if (U.conn) { if (k == 0) dt_back(); else { U.conn = 0; U.dirty = true; } return; }   // BACK, START
+#endif
   switch (U.view) {
   case V_CHECK:                                    // MENU, down, BAND or CLEAR, up, SAVE or CAL
     if (k == 0) dt_go(V_MENU, M_CHECK);
@@ -3888,6 +3933,7 @@ static void dt_touch(int lx, int ly) {
     if (k >= 0) dt_key(k);
     return;
   }
+  if (DT_CONN_ON) return;                          // the connect page has only its two keys
 #ifdef DT_BAND_RC_FIRST
   if (U.view == V_CHAN) {                          // a tap on a cell: that channel
     int cell = dt_chan_at(x, y);

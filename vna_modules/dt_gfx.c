@@ -11,7 +11,11 @@
 #define DT_MAX_POINTS  1200                     // Smith chart: grid circles plus a 101-point trace
 #define DT_TEXT_POOL  2048
 
-enum { P_RECT, P_TEXT, P_POLY, P_LINE, P_HDASH, P_VDASH, P_BITS };
+enum { P_RECT, P_TEXT, P_POLY, P_LINE, P_HDASH, P_VDASH, P_BITS
+#ifdef DT_LITEVNA
+       , P_AAPATH
+#endif
+};
 
 typedef struct {
   uint8_t  type;
@@ -143,6 +147,31 @@ void dt_bits(int x, int y, const uint8_t *bits, int n, int stride, int scale, dt
   p->x = DT_PX(x); p->y = DT_PX(y); p->w = p->h = DT_PX(n * scale); p->a = scale;   // a stays in layout pixels
   p->u.m.b = bits; p->u.m.n = n; p->u.m.stride = stride;
 }
+
+#ifdef DT_LITEVNA
+// A smooth line: coordinates and thickness in quarter pixels, every pixel shaded by how much of it the line
+// covers (round ends and joins). The LiteVNA 64's port picture is drawn with it.
+void dt_aapath(const int16_t *q, int n, int thick4, dt_color_t c) {
+  if (n < 2 || n_points + 2 * n > max_points) { overflow = 1; return; }
+  dt_prim_t *p = add(P_AAPATH, c);
+  if (!p) return;
+  int minx = 32767, miny = 32767, maxx = -32768, maxy = -32768;
+  for (int i = 0; i < n; i++) {
+    int x = DT_PX(q[2 * i]), y = DT_PX(q[2 * i + 1]);
+    points[n_points + 2 * i] = x; points[n_points + 2 * i + 1] = y;
+    if (x < minx) minx = x;
+    if (x > maxx) maxx = x;
+    if (y < miny) miny = y;
+    if (y > maxy) maxy = y;
+  }
+  int m = DT_PX(thick4) / 2 + 4;
+  p->u.p.first = n_points; p->u.p.n = n;
+  n_points += 2 * n;
+  p->a = (uint8_t)DT_PX(thick4);
+  p->x = (minx - m) >> 2; p->y = (miny - m) >> 2;
+  p->w = ((maxx + m) >> 2) - p->x + 1; p->h = ((maxy + m) >> 2) - p->y + 1;
+}
+#endif
 
 void dt_polyline(const int16_t *xy, int n, int thick, dt_color_t c) {
   dt_prim_t *p = add_points(P_LINE, xy, n, c);
@@ -315,6 +344,57 @@ static void draw_line(const dt_prim_t *p) {
   }
 }
 
+#ifdef DT_LITEVNA
+static uint32_t isqrt32(uint32_t v) {
+  uint32_t r = 0, b = 1u << 30;
+  while (b > v) b >>= 2;
+  while (b) { if (v >= r + b) { v -= r + b; r = (r >> 1) + b; } else r >>= 1; b >>= 2; }
+  return r;
+}
+// For each pixel: its distance to the path in quarter pixels, then 0..15 of the color by how far the line reaches
+static void draw_aapath(const dt_prim_t *p) {
+  const int16_t *q = &points[p->u.p.first];
+  int n = p->u.p.n, R = p->a / 2, M = R + 4;
+  int ya = p->y > band_y ? p->y : band_y;
+  int yb = p->y + p->h < band_y + band_h ? p->y + p->h : band_y + band_h;
+  int xa = p->x < 0 ? 0 : p->x, xb = p->x + p->w > (int)DT_DW ? (int)DT_DW : p->x + p->w;
+  for (int y = ya; y < yb; y++) {
+    int py = 4 * y + 2, act[64], na = 0;               // the segments near this row: usually two or three
+    for (int i = 0; i + 1 < n && na < 64; i++) {
+      int ay = q[2 * i + 1], by = q[2 * i + 3];
+      if (py < (ay < by ? ay : by) - M || py > (ay > by ? ay : by) + M) continue;
+      act[na++] = i;
+    }
+    if (!na) continue;
+    for (int x = xa; x < xb; x++) {
+      int px = 4 * x + 2;
+      int best = 0x7fffffff;
+      for (int k = 0; k < na; k++) {
+        int i = act[k];
+        int ax = q[2 * i], ay = q[2 * i + 1], bx = q[2 * i + 2], by = q[2 * i + 3];
+        if ((px < ax - M && px < bx - M) || (px > ax + M && px > bx + M)) continue;
+        int dx = bx - ax, dy = by - ay, ex = px - ax, ey = py - ay;
+        int l2 = dx * dx + dy * dy, cx, cy;
+        if (l2 == 0) { cx = ex; cy = ey; }
+        else {
+          int dot = ex * dx + ey * dy;
+          if (dot <= 0) { cx = ex; cy = ey; }
+          else if (dot >= l2) { cx = px - bx; cy = py - by; }
+          else { float t = (float)dot / (float)l2; cx = (int)(ex - dx * t); cy = (int)(ey - dy * t); }
+        }
+        int d2 = cx * cx + cy * cy;
+        if (d2 < best) best = d2;
+      }
+      if (best == 0x7fffffff) continue;
+      int d = (int)isqrt32((uint32_t)best);
+      int a = ((R + 2 - d) * 15 + 2) / 4;           // d = R + 2 and beyond: none, d = R - 2 and under: all
+      if (a > 15) a = 15;
+      if (a > 0) blend(x, y, p->c, a);
+    }
+  }
+}
+#endif
+
 static void draw_dash(const dt_prim_t *p) {
   int period = p->a + p->b;
   if (p->type == P_HDASH) {
@@ -366,6 +446,9 @@ void dt_gfx_render(int y0, int y1, uint16_t *buf, int buf_pixels, dt_flush_t flu
         case P_HDASH:
         case P_VDASH: draw_dash(p); break;
         case P_BITS:  draw_bits(p); break;
+#ifdef DT_LITEVNA
+        case P_AAPATH: draw_aapath(p); break;
+#endif
       }
     }
     flush(band_y, band_h, buf);
