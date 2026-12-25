@@ -1016,6 +1016,12 @@ static void build_tune(const dt_model_t *m) {
     dt_text(18, y, &dt_font_bodyb, T->warn, DT_LEFT, "NOT CALIBRATED HERE");
     dt_text(18, y + 18, &dt_font_small, T->muted, DT_LEFT, "No calibration covers this frequency.");
   } else
+#ifdef DT_LITEVNA
+  if (m->note) {                                   // a way to match the antenna, worked out from R + jX here
+    dt_text(18, y, &dt_font_bodyb, T->warn, DT_LEFT, "TO MATCH");
+    wrap(18, y + 18, DT_W - 36, &dt_font_small, T->para, m->note, 15);
+  } else
+#endif
     wrap(18, y, DT_W - 36, &dt_font_small, T->para, "FREQ or tap the frequency to type one. Jog or " MINUS " / + moves it, STEP sets the step. White line: best SWR seen.", 15);
 #endif                // 2.8": the warning is in the hero, in place of the verdict
 }

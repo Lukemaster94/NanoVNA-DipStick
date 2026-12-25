@@ -1134,6 +1134,55 @@ static void dt_drop_nav(void) {
 }
 #endif
 
+
+#ifdef DT_LITEVNA
+// An L network that matches the antenna's R + jX at one frequency to the system impedance: one part in series,
+// one across. Ideal parts, at this frequency only. Returns false if there is nothing to suggest.
+static char *dt_match_part(char *p, float h_or_f, bool coil) {      // "82 nH", "1.2 uH", "56 pF", "1.5 nF"
+  float v = h_or_f < 0 ? -h_or_f : h_or_f;
+  const char *u;
+  if (coil) { if (v < 1e-6f) { v *= 1e9f; u = " nH"; } else { v *= 1e6f; u = " uH"; } }
+  else      { if (v < 1e-9f) { v *= 1e12f; u = " pF"; } else { v *= 1e9f; u = " nF"; } }
+  p = dt_fmt_fixed(p, v, v < 10.0f ? 1 : 0);
+  while (*u) *p++ = *u++;
+  return p;
+}
+static bool dt_match_text(char *out, float f, float r, float x, float z0) {
+  if (!(r > 0.5f) || !(f > 0) || r != r || x != x) return false;
+  float w = 6.2831853f * f;
+  float xs[2], bp[2];                                // the two answers: series reactance, shunt susceptance
+  bool shunt_first;                                  // true: the shunt part sits across the antenna, the series part toward the radio
+  float g = r / (r * r + x * x), b = -x / (r * r + x * x);
+  if (g <= 1.0f / z0) {                              // the antenna looks like 50 ohm or more in parallel: shunt part first
+    shunt_first = true;
+    float bt = g / z0 - g * g; bt = bt > 0 ? sqrtf(bt) : 0;
+    for (int k = 0; k < 2; k++) { float t = k ? -bt : bt; bp[k] = t - b; xs[k] = t / (g * g + t * t); }
+  } else {                                           // series part first, then the shunt part across the radio side
+    shunt_first = false;
+    float xt = r * (z0 - r); xt = xt > 0 ? sqrtf(xt) : 0;
+    for (int k = 0; k < 2; k++) { float t = k ? -xt : xt; xs[k] = t - x; bp[k] = t / (r * r + t * t); }
+  }
+  int pick = (xs[0] >= 0 && bp[0] >= 0) ? 0 : (xs[1] >= 0 && bp[1] >= 0) ? 1 : 0;   // coil in series and capacitor across if there is such an answer
+  float s = xs[pick], b2 = bp[pick];
+  char *p = out;
+  const char *a = "At the antenna: ";
+  if (shunt_first) {
+    while (*a) *p++ = *a++;
+    if (b2 >= 0) p = dt_match_part(p, b2 / w, false); else p = dt_match_part(p, 1.0f / (w * -b2), true);
+    a = " across it, then "; while (*a) *p++ = *a++;
+    if (s >= 0) p = dt_match_part(p, s / w, true); else p = dt_match_part(p, 1.0f / (w * -s), false);
+    a = " in series."; while (*a) *p++ = *a++;
+  } else {
+    while (*a) *p++ = *a++;
+    if (s >= 0) p = dt_match_part(p, s / w, true); else p = dt_match_part(p, 1.0f / (w * -s), false);
+    a = " in series, then "; while (*a) *p++ = *a++;
+    if (b2 >= 0) p = dt_match_part(p, b2 / w, false); else p = dt_match_part(p, 1.0f / (w * -b2), true);
+    a = " across the radio side."; while (*a) *p++ = *a++;
+  }
+  *p = 0;
+  return true;
+}
+#endif
 static void dt_build_model(void) {
   memset(&M, 0, sizeof M);
 #ifdef DT_LITEVNA
@@ -1711,6 +1760,11 @@ static void dt_build_model(void) {
       M.swr = U.tune_swr; M.r = U.tune_r; M.x = U.tune_x;
       M.tune_best = U.tune_best;
       if (!(M.flags & DTM_OPEN) && !M.uncal && M.cal != 2) M.stars = dt_stars(U.tune_swr);
+#ifdef DT_LITEVNA
+      { static char mt[96];                        // from 1.3 up, and only for a reading that can be trusted
+        if (!M.uncal && M.cal != 2 && !(M.flags & DTM_OPEN) && U.tune_swr >= 1.3f &&
+            dt_match_text(mt, (float)U.tune_f, U.tune_r, U.tune_x, (DT_CFG_FLAGS & DT_FLAG_Z75) ? 75.0f : 50.0f)) M.note = mt; }
+#endif
     }
     dt_set_keys("MENU", "STEP", "\x81", "+");
     M.keys[4] = "FREQ";
