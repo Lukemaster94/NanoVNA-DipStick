@@ -1803,7 +1803,7 @@ static void build_fault(const dt_model_t *m) {
   char b1[40], b2[40], *p;
   int y = DT_STATUS_H, h = 90;
   highlight(y, h, T->accent);
-  dt_text(18, y + 6, &dt_font_small, T->muted, DT_LEFT, "ECHO AT");
+  dt_text(18, y + 6, &dt_font_small, T->muted, DT_LEFT, m->flt_peaks == 3 ? "WITHIN" : "ECHO AT");
   if (m->flt_nocal) {
     dt_text(18, y + 30, &dt_font_bodyb, T->warn, DT_LEFT, "NEEDS A CALIBRATION");
     dt_text(18, y + 52, &dt_font_body, T->para, DT_LEFT, "Calibrate VHF / UHF (or HF) first.");
@@ -1812,17 +1812,29 @@ static void build_fault(const dt_model_t *m) {
   }
   bool ok = m->chart_n >= 2;
   if (ok) {
-    fault_dist(b1, m->flt_dmax * m->mk / (float)(m->chart_n - 1), m->flt_feet);
-    dt_text(18, y + 22, &dt_font_title, T->strong, DT_LEFT, dt_strdup(b1));
-    dt_text(DT_W - 14, y + 6, &dt_font_small, T->muted, DT_RIGHT, "BELOW FULL");
-    p = b2; if (m->ca[m->mk] > -59.5f) { *p++ = MINUS[0]; p = dt_fmt_fixed(p, -m->ca[m->mk], 0); } else p = cat(p, "<60");
-    cat(p, " dB");
-    dt_text(DT_W - 14, y + 22, &dt_font_title, m->ca[m->mk] > -20.0f ? T->warn : T->text, DT_RIGHT, dt_strdup(b2));
-    if (m->flt_peaks) {
-      p = cat(b1, "Strongest "); fault_dist(p, m->flt_d1, m->flt_feet); p = b1 + strlen(b1);
-      p = cat(p, "  "); *p++ = MINUS[0]; p = dt_fmt_fixed(p, -m->flt_db1, 0); cat(p, " dB");
-      dt_text(18, y + 62, &dt_font_body, T->text, DT_LEFT, dt_strdup(b1));
-    } else dt_text(18, y + 62, &dt_font_body, T->good, DT_LEFT, "No echo found: a clean line");
+    if (!m->flt_peaks) {                                          // nothing to read: no big numbers, no made-up distance
+      dt_text(18, y + 22, &dt_font_title, T->muted, DT_LEFT, "---");
+      dt_text(DT_W - 14, y + 6, &dt_font_small, T->muted, DT_RIGHT, "BELOW FULL");
+      dt_text(DT_W - 14, y + 22, &dt_font_title, T->muted, DT_RIGHT, "---");
+      dt_text(18, y + 62, &dt_font_body, T->good, DT_LEFT, "No echo found: a clean line");
+    } else {
+      if (m->flt_peaks == 3) fault_dist(b1, m->flt_res, m->flt_feet);
+      else fault_dist(b1, m->flt_dmax * m->mk / (float)(m->chart_n - 1), m->flt_feet);
+      dt_text(18, y + 22, &dt_font_title, T->strong, DT_LEFT, dt_strdup(b1));
+      dt_text(DT_W - 14, y + 6, &dt_font_small, T->muted, DT_RIGHT, "BELOW FULL");
+      float lv = m->flt_peaks == 3 ? m->flt_db1 : m->ca[m->mk];
+      p = b2; if (lv > -59.5f) p = dt_fmt_fixed(p, -lv, 0); else p = cat(p, ">60");
+      cat(p, " dB");
+      dt_text(DT_W - 14, y + 22, &dt_font_title, lv > -20.0f ? T->warn : T->text, DT_RIGHT, dt_strdup(b2));
+      if (m->flt_peaks == 3) {
+        if (m->flt_d1 < m->flt_res * 0.3f) dt_text(18, y + 62, &dt_font_body, T->warn, DT_LEFT, "Open or short right at the port");
+        else { p = cat(b1, "Short cable, roughly "); fault_dist(p, m->flt_d1, m->flt_feet); dt_text(18, y + 62, &dt_font_body, T->warn, DT_LEFT, dt_strdup(b1)); }
+      } else {
+        p = cat(b1, "Strongest "); fault_dist(p, m->flt_d1, m->flt_feet); p = b1 + strlen(b1);
+        p = cat(p, "  "); *p++ = MINUS[0]; p = dt_fmt_fixed(p, -m->flt_db1, 0); cat(p, " dB");
+        dt_text(18, y + 62, &dt_font_body, T->text, DT_LEFT, dt_strdup(b1));
+      }
+    }
   } else
     dt_text(18, y + 30, &dt_font_body, T->para, DT_LEFT, "Sweeping...");
   // The chart: 0 dB at the top, 60 dB down
@@ -1842,7 +1854,7 @@ static void build_fault(const dt_model_t *m) {
       dt_pts[2 * i] = chart_x(m, i); dt_pts[2 * i + 1] = DT_CHART_PY + (int)(-v * (DT_CHART_PH - 1) / 60.0f);
     }
     dt_polyline(dt_pts, m->chart_n, 2, T->trace_color);
-    dt_vline(chart_x(m, m->mk), DT_CHART_PY, DT_CHART_PH, 1, T->strong);
+    if (m->flt_peaks) dt_vline(chart_x(m, m->mk), DT_CHART_PY, DT_CHART_PH, 1, T->strong);
   }
   dt_text(DT_CHART_PX, DT_CHART_PY + DT_CHART_PH + 4, &dt_font_small, T->muted, DT_LEFT, "0");
   fault_dist(b, m->flt_dmax, m->flt_feet);

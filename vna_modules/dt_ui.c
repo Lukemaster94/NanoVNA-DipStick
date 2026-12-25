@@ -1893,15 +1893,38 @@ static void dt_build_model(void) {
           M.chart_n = n;
           if (U.mk >= n) U.mk = n - 1;
           M.mk = U.mk;
-          int b1 = -1, b2 = -1;                         // the two strongest echoes: local peaks, not in the first few steps
-          for (int i = 3; i < n - 1; i++) {
-            if (M.ca[i] < -45.0f || M.ca[i] < M.ca[i - 1] || M.ca[i] < M.ca[i + 1]) continue;
-            if (b1 < 0 || M.ca[i] > M.ca[b1]) { if (b1 >= 0 && i - b1 > 4) b2 = b1; b1 = i; }
-            else if ((i - b1 > 4 || b1 - i > 4) && (b2 < 0 || M.ca[i] > M.ca[b2])) b2 = i;
+          // The echoes: local peaks beyond the first 2 x resolution (what is nearer is one blob with the connector).
+          // A strong response in that blob is looked at again on a fine scale: right at the port (open or short there,
+          // or a cable shorter than the resolution) or a short cable at a distance the coarse bins would skip
+          float cd[3], cl[3]; int nc = 0, near = 0;
+          int k = (int)(M.flt_res / (M.flt_dmax / (float)(n - 1))) + 2, top = 0;
+          for (int i = 1; i < n; i++) if (M.ca[i] > M.ca[top]) top = i;
+          if (top <= 2 * k) {
+            float fb[DT_CHART_MAX];
+            if (dt_fault_calc(fb, n, 4.0f * M.flt_res, vf)) {
+              int ft = 0;
+              for (int i = 1; i < n; i++) if (fb[i] > fb[ft]) ft = i;
+              float fd = 4.0f * M.flt_res * (float)ft / (float)(n - 1);
+              if (fb[ft] > -20.0f) {
+                if (fd < M.flt_res) near = 1;
+                cd[nc] = fd; cl[nc] = fb[ft]; nc++;
+              }
+            }
           }
-          if (b1 >= 0 && !U.mk_set) { U.mk = (uint8_t)b1; M.mk = U.mk; }   // until moved, the marker sits on the strongest echo
-          if (b1 >= 0) { M.flt_peaks = 1 + (b2 >= 0); M.flt_d1 = M.flt_dmax * b1 / (float)(n - 1); M.flt_db1 = M.ca[b1];
-                         if (b2 >= 0) { M.flt_d2 = M.flt_dmax * b2 / (float)(n - 1); M.flt_db2 = M.ca[b2]; } }
+          for (int i = 2 * k; i < n - 1 && nc < 3; i++) {
+            if (M.ca[i] < -40.0f || M.ca[i] < M.ca[i - 1] || M.ca[i] < M.ca[i + 1]) continue;
+            float d = M.flt_dmax * (float)i / (float)(n - 1);
+            if (nc && fabsf(d - cd[nc - 1]) < 2.0f * M.flt_res) { if (M.ca[i] > cl[nc - 1]) { cd[nc - 1] = d; cl[nc - 1] = M.ca[i]; } continue; }
+            cd[nc] = d; cl[nc] = M.ca[i]; nc++;
+          }
+          for (int a = 0; a < nc; a++) for (int c = a + 1; c < nc; c++) if (cl[c] > cl[a]) { float t = cl[a]; cl[a] = cl[c]; cl[c] = t; t = cd[a]; cd[a] = cd[c]; cd[c] = t; }
+          if (nc > 0) { M.flt_d1 = cd[0]; M.flt_db1 = cl[0]; M.flt_peaks = 1; }
+          if (nc > 1) { M.flt_d2 = cd[1]; M.flt_db2 = cl[1]; M.flt_peaks = 2; }
+          if (nc > 0 && near && cd[0] < M.flt_res) M.flt_peaks = 3;   // the strongest echo is closer than this range can tell from the port
+          if (!U.mk_set) {                               // until moved, the marker sits on the strongest echo (none: at the start)
+            int mb = nc ? (int)(cd[0] / M.flt_dmax * (float)(n - 1) + 0.5f) : 0;
+            U.mk = (uint8_t)(mb < n ? mb : n - 1); M.mk = U.mk;
+          }
         }
       }
       M.note = "Jog moves the marker. An open or shorted end reads near 0 dB.";
@@ -3982,6 +4005,7 @@ static int dt_export_sd(void) {                           // 1 = written, 0 = no
   char name[28];
   if (f_mount(fs_volume, "", 1) != FR_OK) return -1;
   if (sweep_points < 2 || frequency1 <= frequency0) return 0;
+  if (!dt_sweep_whole()) return -2;                       // never a sweep that was cut short: new points in front, old ones behind
   f_mkdir("DIPSTICK");
   int n = 1;
   for (; n < 10000; n++) {                                // first number whose .S1P is not there yet
@@ -5113,6 +5137,7 @@ static void dt_help_open(void) {
 // Only with a sweep on the screen; whatever changes what is swept, or leaving the screen, ends it.
 static void dt_hold_toggle(void) {
   if (!dt_hold && !U.have) return;
+  if (!dt_hold && !dt_sweep_whole()) return;     // what is frozen is a whole sweep
   dt_hold ^= 1; dt_avg_have = 0;                 // an average from before the pause is not this antenna's
   U.dirty = true;
 }

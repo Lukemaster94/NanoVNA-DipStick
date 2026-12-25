@@ -224,6 +224,7 @@ static uint32_t dt_avg_key;  // what that average was made under: calibration ap
 #ifdef DT_S21
 static struct { freq_t f0, f1; uint16_t n; uint8_t have, thru; } dt_s21_last;   // the last complete PORT 2 sweep: its grid, and whether the THRU step corrected it (Export)
 #endif
+static uint8_t dt_sweep_partial;   // the last sweep was cut short (a press): measured[] holds new points in front and old behind
 static uint8_t dt_hold;     // HOLD (dt_ui.c): no new sweeps, the screen keeps the last; anything that changes what is swept ends it
 static struct { bool enabled; int type; } trace[TRACES_MAX];
 static int ui_mode = UI_NORMAL;
@@ -421,6 +422,7 @@ static bool sweep(bool break_on_operation) {
   float last21[2] = {0, 0};
 #endif
   lv_sweep_begin();
+  dt_sweep_partial = 1;
   // Averaging (Settings): a running average in measured[] itself, new = old + (reading - old) / N. It starts over
   // when what is swept changes (those places clear dt_avg_have), or the calibration is applied or not, PORT 2 or
   // the port extension changes, and it is never used while calibrating (APPLY is off then)
@@ -489,12 +491,15 @@ static bool sweep(bool break_on_operation) {
       if (operation_requested) return false;
     } else if (dt_scan_poll()) return false;
   }
+  dt_sweep_partial = 0;
   dt_avg_have = apply;                                 // the next sweep averages into this one
 #ifdef DT_S21
   if (s21 && !sweep_s21_raw) { dt_s21_last.f0 = frequency0; dt_s21_last.f1 = frequency1; dt_s21_last.n = (uint16_t)n; dt_s21_last.thru = et; dt_s21_last.have = 1; }
 #endif
   return true;
 }
+// What HOLD and Export take: a whole sweep. If the last one was cut short, one more is run to the end first.
+static bool dt_sweep_whole(void) { return !dt_sweep_partial || sweep(false); }
 static void dt_sweep_now(freq_t lo, freq_t hi, uint16_t points) {
   set_sweep_points(points);
   set_sweep_frequency(ST_START, lo);
