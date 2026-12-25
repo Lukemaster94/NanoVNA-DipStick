@@ -176,9 +176,9 @@ enum { S_THEME, S_JOG, S_TOUCH, S_REF, S_ITU, S_ABOUT, S_COUNT, S_BRIGHT = S_COU
 // Cal sets (DT_CAL_SETS, defined at the top): one row for the SD card's calibration sets and the
 // old backup in place of the two rows Back up to SD / Restore from SD.
 #ifdef DT_PORT_EXT
-enum { S_THEME, S_BRIGHT, S_SCREEN, S_JOG, S_TOUCH, S_REF, S_ITU, S_EXT, S_SETS, S_DFU, S_ABOUT, S_COUNT, S_GEN = S_COUNT };
+enum { S_THEME, S_BRIGHT, S_SCREEN, S_JOG, S_TOUCH, S_REF, S_ITU, S_EXT, S_SETS, S_EXPORT, S_DFU, S_ABOUT, S_COUNT, S_GEN = S_COUNT };
 #else
-enum { S_THEME, S_BRIGHT, S_SCREEN, S_JOG, S_TOUCH, S_REF, S_ITU, S_SETS, S_DFU, S_ABOUT, S_COUNT, S_GEN = S_COUNT };
+enum { S_THEME, S_BRIGHT, S_SCREEN, S_JOG, S_TOUCH, S_REF, S_ITU, S_SETS, S_EXPORT, S_DFU, S_ABOUT, S_COUNT, S_GEN = S_COUNT };
 #endif
 #elif defined(DT_V2)
 // V2_2: no dimmable backlight, no SD card, no H4 generator chip: those entries
@@ -1569,6 +1569,7 @@ static void dt_build_model(void) {
 #endif
 #ifdef DT_CAL_SETS
     M.items[S_SETS].label = "Cal sets on SD";       M.items[S_SETS].value = "save, load";
+    M.items[S_EXPORT].label = "Export sweep to SD"; M.items[S_EXPORT].value = U.sel == S_EXPORT && U.sd_msg ? U.sd_msg : "s1p + csv";
 #else
     M.items[S_BACKUP].label = "Back up to SD";       M.items[S_BACKUP].value = U.sel == S_BACKUP && U.sd_msg ? U.sd_msg : "calibrations";
     M.items[S_RESTORE].label = "Restore from SD";    M.items[S_RESTORE].value = U.sd_armed ? "press again" :
@@ -1590,7 +1591,9 @@ static void dt_build_model(void) {
     M.n_items = S_COUNT;
     M.note =
 #ifdef DT_CAL_SETS
-             U.sel == S_SETS
+             U.sel == S_EXPORT
+           ? "CHANGE saves the sweep on the screen to the card (DIPSTICK folder) as a Touchstone .S1P file for antenna programs and as a .CSV for a spreadsheet."
+           : U.sel == S_SETS
            ? "Keep several sets of calibrations on the SD card, for example the unit alone and with cables. Loading one replaces the calibrations in the unit."
 #else
              U.sel == S_BACKUP || U.sel == S_RESTORE
@@ -3745,6 +3748,77 @@ static void dt_sd_result(int n, const char *what) {
 }
 
 #ifdef DT_CAL_SETS
+// Export: the sweep on the screen as DIPSTICK/EXPnnnn.S1P (Touchstone, S11 as real and imaginary, 50 ohm)
+// and EXPnnnn.CSV (MHz, SWR, R, X, return loss). Plain integer arithmetic for the numbers: no printf.
+static char *dt_exp_str(char *p, const char *s) { while (*s) *p++ = *s++; return p; }
+static char *dt_exp_num(char *p, double v, int dec) {     // v with dec digits after the point, sign first
+  if (v < 0) { *p++ = '-'; v = -v; }
+  uint64_t sc = 1; for (int i = 0; i < dec; i++) sc *= 10;
+  if (v > 9.0e12) v = 9.0e12;
+  uint64_t n = (uint64_t)(v * (double)sc + 0.5);
+  uint64_t ip = n / sc, fp = n % sc;
+  char t[24]; int k = 0;
+  do { t[k++] = (char)('0' + ip % 10); ip /= 10; } while (ip);
+  while (k) *p++ = t[--k];
+  if (dec) { *p++ = '.'; for (uint64_t d = sc / 10; d; d /= 10) { *p++ = (char)('0' + (fp / d) % 10); } }
+  return p;
+}
+static int dt_export_sd(void) {                           // 1 = written, 0 = nothing to export, -1 no card, -2 write failed
+  static const char hex[] = "0123456789";
+  char name[24];
+  if (f_mount(fs_volume, "", 1) != FR_OK) return -1;
+  if (sweep_points < 2 || frequency1 <= frequency0) return 0;
+  f_mkdir("DIPSTICK");
+  int n = 1;
+  for (; n < 10000; n++) {                                // first number whose .S1P is not there yet
+    strcpy(name, "DIPSTICK/EXP0000.S1P");
+    name[15] = hex[n % 10]; name[14] = hex[(n / 10) % 10]; name[13] = hex[(n / 100) % 10]; name[12] = hex[(n / 1000) % 10];
+    if (f_open(fs_file, name, FA_READ) != FR_OK) break;
+    f_close(fs_file);
+  }
+  if (n >= 10000) return -2;
+  char line[96];
+  UINT w;
+  for (int kind = 0; kind < 2; kind++) {
+    if (kind) { name[17] = 'C'; name[18] = 'S'; name[19] = 'V'; }
+    if (f_open(fs_file, name, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) return -2;
+    char *p = line;
+    if (kind == 0) {
+      p = dt_exp_str(p, dt_cal_ok() ? "! DipStick, LiteVNA 64, calibrated S11\n" : "! DipStick, LiteVNA 64, NOT calibrated\n");
+      p = dt_exp_str(p, (DT_CFG_FLAGS & DT_FLAG_Z75) ? "# HZ S RI R 75\n" : "# HZ S RI R 50\n");
+    } else p = dt_exp_str(p, "MHz,SWR,R_ohm,X_ohm,Return_loss_dB\n");
+    f_write(fs_file, line, (UINT)(p - line), &w);
+    for (int i = 0; i < sweep_points; i++) {
+      float gr, gi, r, x; dt_point(i, &gr, &gi, &r, &x);
+      freq_t f = getFrequency(i);
+      p = line;
+      if (kind == 0) {
+        p = dt_exp_num(p, (double)f, 0); *p++ = ' ';
+        p = dt_exp_num(p, gr, 6); *p++ = ' ';
+        p = dt_exp_num(p, gi, 6); *p++ = '\n';
+      } else {
+        float sw = dt_swr_point(i); if (!(sw < 999.0f)) sw = 999.0f;
+        float m2 = gr * gr + gi * gi, rl = 60.0f;
+        if (m2 > 1e-6f) rl = -vna_log10f_x_10(m2);
+        p = dt_exp_num(p, (double)f / 1e6, 6); *p++ = ',';
+        p = dt_exp_num(p, sw, 2); *p++ = ',';
+        p = dt_exp_num(p, r, 2); *p++ = ',';
+        p = dt_exp_num(p, x, 2); *p++ = ',';
+        p = dt_exp_num(p, rl, 1); *p++ = '\n';
+      }
+      if (f_write(fs_file, line, (UINT)(p - line), &w) != FR_OK || w != (UINT)(p - line)) { f_close(fs_file); return -2; }
+    }
+    if (f_close(fs_file) != FR_OK) return -2;
+  }
+  DT_LOG("export %d", n);
+  return 1;
+}
+static void dt_export_result(int n) {
+  U.sd_msg = n == 1 ? "saved" : n == 0 ? "no sweep" : n == -1 ? "no card" : "failed";
+}
+#endif
+
+#ifdef DT_CAL_SETS
 //------------------------------------------------------------------------------
 // Cal sets (LiteVNA 64): DIPSTICK/SET1 ... SET4, each with its own SLOTn.CAL files in the same
 // format as the old backup. The old DIPSTICK/SLOTn.CAL files are only ever read, never written.
@@ -4324,6 +4398,7 @@ static void dt_select(void) {
         return;
 #ifdef DT_CAL_SETS
       case S_SETS:    dt_sets_open(); return;
+      case S_EXPORT:  { int n = dt_export_sd(); dt_export_result(n); } U.dirty = true; return;
 #else
       case S_BACKUP:  U.sd_armed = 0; { int n = dt_sd_backup(); dt_sd_result(n, " saved"); } U.dirty = true; return;
       case S_RESTORE:
