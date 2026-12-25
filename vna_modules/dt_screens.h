@@ -60,6 +60,7 @@ enum {
 #ifdef DT_LITEVNA
   DT_SCR_CONNECT,      // connect the part before Loss / Gain or Choke Check measures (LiteVNA 64)
   DT_SCR_CHANNELS,     // FPV 5.8 GHz channel table (LiteVNA 64)
+  DT_SCR_PART,         // Coil / Capacitor meter: what a part on PORT 1 is worth (LiteVNA 64)
 #endif
 };
 
@@ -195,7 +196,11 @@ typedef struct {
   const char *cx_unit, *cx_stepv;   // "ft" / "m", the jog step e.g. "1 ft"
   const char *cx_msg;          // a warning for this step, or NULL
 #ifdef DT_LITEVNA
-  uint8_t conn;                // DT_SCR_CONNECT: 1 Loss / Gain, 2 Choke Check
+  uint8_t conn;                // DT_SCR_CONNECT: 1 Loss / Gain, 2 Choke Check, 3 Coil / Capacitor
+  // DT_SCR_PART (state and flags as dt_part.h: DT_PART_*, DT_PARTF_*)
+  uint8_t part_state, part_cap, part_flags, part_busy, part_more;   // part_more: a VHF/UHF calibration would read smaller parts
+  float part_val, part_r, part_x, part_q, part_lim;   // henry or farad (ohm for a resistor), the series resistance, the reactance there and Q, the limit that was crossed (H or F)
+  dt_hz_t part_f, part_srf, part_flo, part_fhi;   // read at; the part's self-resonance (0: not in the sweeps); the range swept
 #endif
   float cx_z0, cx_vf, cx_delay; // results: Z0 (0 = couldn't tell), VF (0 = no length), one-way delay s
   // keypad
