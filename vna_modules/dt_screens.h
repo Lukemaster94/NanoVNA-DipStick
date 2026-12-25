@@ -61,6 +61,7 @@ enum {
   DT_SCR_CONNECT,      // connect the part before Loss / Gain or Choke Check measures (LiteVNA 64)
   DT_SCR_CHANNELS,     // FPV 5.8 GHz channel table (LiteVNA 64)
   DT_SCR_PART,         // Coil / Capacitor meter: what a part on PORT 1 is worth (LiteVNA 64)
+  DT_SCR_NAMEKB,       // a keyboard to type a name for a saved result (LiteVNA 64)
 #endif
 };
 
@@ -200,6 +201,8 @@ typedef struct {
   const char *cx_msg;          // a warning for this step, or NULL
 #ifdef DT_LITEVNA
   uint8_t conn;                // DT_SCR_CONNECT: 1 Loss / Gain, 2 Choke Check, 3 Coil / Capacitor
+  const char *kb_text;         // DT_SCR_NAMEKB: what is typed so far
+  uint8_t kb_sel, kb_max;      // the key the jog is on (0-39 letters, 40 SPACE, 41 DEL, 42 OK), and the most characters
   // DT_SCR_PART (state and flags as dt_part.h: DT_PART_*, DT_PARTF_*)
   uint8_t part_state, part_cap, part_flags, part_busy, part_more;   // part_more: a VHF/UHF calibration would read smaller parts
   float part_val, part_r, part_x, part_q, part_lim;   // henry or farad (ohm for a resistor), the series resistance, the reactance there and Q, the limit that was crossed (H or F)
@@ -321,6 +324,18 @@ int dt_chart_hit(const dt_model_t *m, int x, int y);
 
 // Frequency keypad: 3 x 4 grid of 1-9, ".", 0, backspace
 #define DT_KP_LEN     10
+#ifdef DT_LITEVNA
+// The name keyboard (DT_SCR_NAMEKB): four rows of ten keys, then SPACE, DEL and OK; the layout is shared with dt_ui.c's hit test
+#define DT_KB_COLS    10
+#define DT_KB_Y       116
+#define DT_KB_ROW_H   54
+#define DT_KB_KEYS    40
+#define DT_KB_SPACE   40
+#define DT_KB_DEL     41
+#define DT_KB_OK      42
+#define DT_KB_COUNT   43
+static const char dt_kb_chars[DT_KB_KEYS + 1] = "1234567890QWERTYUIOPASDFGHJKL-ZXCVBNM.:%";
+#endif
 #define DT_KP_MIN     10000                             // 10 kHz
 #define DT_KP_Y       (DT_SMALL ? 100 : 128)
 #define DT_KP_ROW_H   (DT_SMALL ? 46 : 76)

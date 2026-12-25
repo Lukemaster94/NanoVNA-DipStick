@@ -53,6 +53,9 @@ void lcd_set_flip(bool flip);
 #if defined(DT_LITEVNA) && defined(DT_S21)
 #define DT_BAND_PICK                                // BAND on Loss / Gain, Filter Check and the charts: the band list from there
 #endif
+#ifdef DT_LITEVNA
+#define DT_NAME_LEN    14                // the longest name for a saved result
+#endif
 enum { V_MENU, V_CHECK, V_MULTI, V_GROUPS, V_BANDS, V_CAL_SETUP, V_CAL_STEP, V_CAL_DONE, V_SETTINGS, V_ABOUT, V_SAVED, V_TUNE, V_KEYPAD, V_CHART, V_CABLE, V_HELP, V_CABLE_TBL, V_COAXT, V_ADV,
        V_CUSTOM,     // V_CUSTOM: BANDS > Custom range (only with DT_CUSTOM_RANGE)
        V_FILTER, V_CHOKE      // Filter Check and Choke Check on PORT 2 (only with DT_S21)
@@ -64,6 +67,8 @@ enum { V_MENU, V_CHECK, V_MULTI, V_GROUPS, V_BANDS, V_CAL_SETUP, V_CAL_STEP, V_C
 #endif
 #ifdef DT_LITEVNA
        , V_PART               // Advanced > Coil / Capacitor: what a part on PORT 1 is worth (LiteVNA 64)
+       , V_NAME               // Saved results > NAME: a name for the result, picked from a list (LiteVNA 64)
+       , V_NAMEKB             // ... or typed on a keyboard (LiteVNA 64)
 #endif
 };
 
@@ -360,6 +365,11 @@ static struct {
 #ifdef DT_S21
   // PORT 2 screens. (Choke Check keeps its rows in the multi-band scan's arrays: multi_state
   // (1 measured), multi_swr for the dB and multi_f for the ohms.)
+#ifdef DT_LITEVNA
+  uint8_t name_rec;                    // Saved results > NAME: the record being named
+  char    kb[DT_NAME_LEN + 1];         // the keyboard: what is typed
+  uint8_t kb_n, kb_sel;                // ...its length, and the key the jog is on
+#endif
   int8_t thru_slot;                    // the calibration the THRU step is added to
 #if defined(DT_LITEVNA) && defined(DT_S21)
   uint8_t conn;                        // 1 / 2: Loss / Gain or Choke Check shows a connect page before the first measurement; 3: Coil / Capacitor
@@ -648,6 +658,38 @@ typedef struct {
 _Static_assert(DT_SAVED_MAX * sizeof(dt_saved_t) <= DT_RESULTS_SIZE, "saved results must fit one page");
 _Static_assert(DT_RESULTS_SIZE <= sizeof spi_buffer, "spi_buffer holds the page image");
 
+#ifdef DT_LITEVNA
+// Names for saved results. They sit in the free room of the same flash page, between the ten records and
+// the custom range, and are tied to a record by its number (seq), so the records keep their layout: what
+// was saved before reads as before, with no name. A page without this table (older firmware) has no names.
+typedef struct { uint16_t seq; char s[DT_NAME_LEN + 2]; } dt_name_t;          // 16 bytes; seq 0xFFFF = free
+typedef struct { uint16_t magic, check; dt_name_t e[DT_SAVED_MAX]; } dt_names_t;
+#define DT_NAMES_MAGIC 0x4E4Du
+#define DT_NAMES_OFS   (DT_SAVED_MAX * sizeof(dt_saved_t))
+#define DT_NAME_COUNT  12
+#define DT_NAME_OWN    0                 // the first row opens the keyboard
+#define DT_NAME_NONE   1                 // the second takes the name off
+static const char *const dt_name_list[DT_NAME_COUNT] = {
+  "Type your own", "No name", "Dipole", "Vertical", "Yagi", "Loop", "Whip", "Mobile", "Portable", "Before", "After", "Indoor"
+};
+static uint16_t dt_names_sum(const dt_names_t *t) {
+  const uint8_t *b = (const uint8_t *)t->e;
+  uint16_t sum = 0x4E5D;
+  for (unsigned i = 0; i < sizeof t->e; i++) sum = (uint16_t)(sum * 31 + b[i]);
+  return sum;
+}
+static const dt_names_t *dt_names_flash(void) { return (const dt_names_t *)((const uint8_t *)DT_SAVED_AREA + DT_NAMES_OFS); }
+static bool dt_names_ok(const dt_names_t *t) { return t->magic == DT_NAMES_MAGIC && t->check == dt_names_sum(t); }
+// The name kept for a result, or NULL
+static const char *dt_saved_name(uint16_t seq) {
+  const dt_names_t *t = dt_names_flash();
+  if (!dt_names_ok(t)) return NULL;
+  for (int i = 0; i < DT_SAVED_MAX; i++)
+    if (t->e[i].seq == seq && t->e[i].s[0] && (uint8_t)t->e[i].s[0] != 0xFF) return t->e[i].s;
+  return NULL;
+}
+#endif
+
 #ifdef DT_CUSTOM_RANGE
 // Custom range (DT-2.0). What is stored never holds its dt_bands[] index, which moves when a
 // preset is added: the power-on band is DT_BAND_CFG_CUSTOM and a saved result's band byte is
@@ -672,6 +714,9 @@ typedef struct { uint16_t magic, check; freq_t lo, hi; } dt_custom_rec_t;
 #define DT_CUSTOM_MIN_SPAN   10000                   // 10 kHz
 #define DT_CUSTOM_REC_OFS    (DT_RESULTS_SIZE - sizeof(dt_custom_rec_t))
 _Static_assert(DT_SAVED_MAX * sizeof(dt_saved_t) + sizeof(dt_custom_rec_t) <= DT_RESULTS_SIZE, "the custom range fits after the saved results");
+#ifdef DT_LITEVNA
+_Static_assert(DT_NAMES_OFS + sizeof(dt_names_t) <= DT_CUSTOM_REC_OFS, "the names fit between the saved results and the custom range");
+#endif
 static uint16_t dt_custom_sum(freq_t lo, freq_t hi) { uint32_t x = lo * 31u + hi; return (uint16_t)(x ^ (x >> 16) ^ 0x5AD7u); }
 // A range DipStick can sweep: inside what the unit reaches, the end above the start, 10 kHz or more
 static bool dt_custom_ok(freq_t lo, freq_t hi) {
@@ -716,6 +761,21 @@ static int dt_saved_image(int skip) {
   memset(img, 0xFF, DT_RESULTS_SIZE);
   int n = dt_saved_count(), k = 0;
   for (int i = 0; i < n; i++) if (i != skip) img[k++] = DT_SAVED_AREA[i];
+#ifdef DT_LITEVNA
+  {                                                // the names of the records that stay go with them
+    dt_names_t *nt = (dt_names_t *)((uint8_t *)spi_buffer + DT_NAMES_OFS);
+    int m = 0;
+    for (int i = 0; i < k; i++) {
+      const char *nm = dt_saved_name(img[i].seq);
+      if (!nm) continue;
+      nt->e[m].seq = img[i].seq;
+      memset(nt->e[m].s, 0, sizeof nt->e[m].s);
+      strncpy(nt->e[m].s, nm, DT_NAME_LEN);
+      m++;
+    }
+    if (m) { nt->magic = DT_NAMES_MAGIC; nt->check = dt_names_sum(nt); }
+  }
+#endif
 #ifdef DT_CUSTOM_RANGE
   if (dt_custom_hi > dt_custom_lo) {               // the custom range rides at the end of the page
     dt_custom_rec_t *c = (dt_custom_rec_t *)((uint8_t *)spi_buffer + DT_CUSTOM_REC_OFS);
@@ -757,6 +817,24 @@ static void dt_saved_delete(int i) {
   dt_saved_image(i);
   DT_SAVED_WRITE(spi_buffer);
 }
+#ifdef DT_LITEVNA
+// Give record i a name (NULL or empty: none): one write of the page
+static void dt_name_set(int i, const char *name) {
+  if (i >= dt_saved_count()) return;
+  uint16_t seq = DT_SAVED_AREA[i].seq;
+  bool has = name && *name;
+  dt_saved_image(-1);
+  dt_names_t *nt = (dt_names_t *)((uint8_t *)spi_buffer + DT_NAMES_OFS);
+  dt_name_t *e = NULL;
+  for (int j = 0; j < DT_SAVED_MAX; j++) if (nt->e[j].seq == seq && nt->magic == DT_NAMES_MAGIC) e = &nt->e[j];
+  if (!e && has) for (int j = 0; j < DT_SAVED_MAX; j++) if (nt->e[j].seq == 0xFFFF) { e = &nt->e[j]; break; }
+  if (!e) { if (has) return; }                     // (no free entry cannot happen: one per record)
+  else if (!has) memset(e, 0xFF, sizeof *e);
+  else { e->seq = seq; memset(e->s, 0, sizeof e->s); strncpy(e->s, name, DT_NAME_LEN); }
+  nt->magic = DT_NAMES_MAGIC; nt->check = dt_names_sum(nt);
+  DT_SAVED_WRITE(spi_buffer);
+}
+#endif
 
 // Save the current Antenna Check result; returns its list position or -1
 static int dt_saved_add(void) {
@@ -1851,13 +1929,26 @@ static void dt_build_model(void) {
   }
 #endif
   case V_SAVED: {
-    static char lbl[DT_SAVED_MAX][20];      // "#65535  GMRS/FRS": 16 and the end
+    static char lbl[DT_SAVED_MAX][32];      // "#65535  GMRS/FRS": 16 and the end; with a name "#12  Portable  GMRS/FRS"
     int n = dt_saved_count();
     M.screen = DT_SCR_LIST; M.title = "SAVED RESULTS";
     for (int i = 0; i < n; i++) {
       const dt_saved_t *r = &DT_SAVED_AREA[i];
+#ifdef DT_LITEVNA
+      char *p = lbl[i];
+      const char *nm = dt_saved_name(r->seq);
+      if (nm) {                                    // "Dipole  30m": the name instead of the number, and the band if there is room before the stars
+        const char *bn = dt_bands[dt_saved_index(r)].name;
+        p = dt_cat(p, nm);
+        if (strlen(nm) + 1 + strlen(bn) <= 14) { *p++ = ' '; *p++ = ' '; strcpy(p, bn); }
+      } else {
+        *p++ = '#'; p = dt_fmt_uint(p, r->seq); *p++ = ' '; *p++ = ' ';
+        strcpy(p, dt_bands[dt_saved_index(r)].name);
+      }
+#else
       char *p = lbl[i]; *p++ = '#'; p = dt_fmt_uint(p, r->seq); *p++ = ' '; *p++ = ' ';
       strcpy(p, dt_bands[dt_saved_index(r)].name);
+#endif
       M.items[i].label = lbl[i];
       dt_saved_text(dt_multi_txt[i], r);
       M.items[i].value = dt_multi_txt[i];
@@ -1870,10 +1961,31 @@ static void dt_build_model(void) {
                : "Nothing saved yet. In Antenna Check, press SAVE to keep a result to compare against later.";
     M.key_wide_last = 1;
     // Armed: "CONFIRM", not "DELETE?": the key font (dt_font_bodyb) has no '?', which vanished
+#ifdef DT_LITEVNA
+    if (n) dt_set_keys("MENU", U.del_armed ? "CONFIRM" : "DELETE", "NAME", "COMPARE");
+    else   dt_set_keys("MENU", NULL, NULL, NULL);
+#else
     if (n) dt_set_keys("MENU", U.del_armed ? "CONFIRM" : "DELETE", "COMPARE", NULL);
     else   dt_set_keys("MENU", NULL, NULL, NULL);
+#endif
     break;
   }
+#ifdef DT_LITEVNA
+  case V_NAME: {
+    M.screen = DT_SCR_LIST; M.title = "NAME THIS RESULT";
+    for (int i = 0; i < DT_NAME_COUNT; i++) M.items[i].label = dt_name_list[i];
+    M.n_items = DT_NAME_COUNT;
+    M.note = "Pick a name, or type your own. No name takes it off again.";
+    dt_set_keys("BACK", "UP", "DOWN", "SELECT");
+    break;
+  }
+  case V_NAMEKB:
+    M.screen = DT_SCR_NAMEKB; M.title = "NAME THIS RESULT";
+    M.kb_text = U.kb; M.kb_sel = U.kb_sel; M.kb_max = DT_NAME_LEN;
+    dt_set_keys("BACK", "DEL", "CLEAR", "OK");
+    M.key_wide_last = 1;
+    break;
+#endif
   }
 }
 
@@ -3104,6 +3216,9 @@ static int dt_list_len(void) {
     case V_SETS:      return 5;                   // the four sets and the old backup
 #endif
     case V_SAVED:     return dt_saved_count();
+#ifdef DT_LITEVNA
+    case V_NAME:      return DT_NAME_COUNT;
+#endif
   }
   return 0;
 }
@@ -3261,6 +3376,10 @@ static void dt_back(void) {
 #endif
     case V_ABOUT:     dt_go(V_SETTINGS, S_ABOUT); break;
     case V_SAVED:     dt_go(V_MENU, M_SAVED); break;
+#ifdef DT_LITEVNA
+    case V_NAME:      dt_go(V_SAVED, U.name_rec); break;
+    case V_NAMEKB:    dt_go(V_NAME, DT_NAME_OWN); break;
+#endif
     case V_TUNE:      dt_go(V_MENU, M_TUNE); break;
     case V_KEYPAD:
 #ifdef DT_PORT_EXT
@@ -3922,6 +4041,36 @@ static void dt_touch_calibrate(void) {
   ui_touch_cal_exec();    // turns the screen to landscape and back (ui.c)
 }
 
+#ifdef DT_LITEVNA
+// The name keyboard. A letter is a capital at the start and after a space or a dash, small otherwise.
+static void dt_kb_press(int i) {
+  if (i < 0 || i >= DT_KB_COUNT) return;
+  U.kb_sel = (uint8_t)i; U.dirty = true;
+  if (i == DT_KB_DEL) { if (U.kb_n) U.kb[--U.kb_n] = 0; return; }
+  if (i == DT_KB_OK) {                             // keep it (nothing typed: no name), back to the list
+    while (U.kb_n && U.kb[U.kb_n - 1] == ' ') U.kb[--U.kb_n] = 0;
+    dt_name_set(U.name_rec, U.kb);
+    dt_go(V_SAVED, U.name_rec);
+    return;
+  }
+  if (U.kb_n >= DT_NAME_LEN) return;
+  char c = i == DT_KB_SPACE ? ' ' : dt_kb_chars[i];
+  if (c == ' ' && (!U.kb_n || U.kb[U.kb_n - 1] == ' ')) return;            // no space first or twice
+  if (c >= 'A' && c <= 'Z') {
+    char b = U.kb_n ? U.kb[U.kb_n - 1] : ' ';
+    if (!(b == ' ' || b == '-')) c = (char)(c - 'A' + 'a');
+  }
+  U.kb[U.kb_n++] = c; U.kb[U.kb_n] = 0;
+}
+// The key under a tap (portrait x, y), or -1
+static int dt_kb_key_at(int x, int y) {
+  if (y < DT_KB_Y || y >= DT_KB_Y + 5 * DT_KB_ROW_H) return -1;
+  int r = (y - DT_KB_Y) / DT_KB_ROW_H;
+  if (r < 4) return r * DT_KB_COLS + x * DT_KB_COLS / DT_W;
+  return x < DT_W * 2 / 5 ? DT_KB_SPACE : x < DT_W * 7 / 10 ? DT_KB_DEL : DT_KB_OK;
+}
+#endif
+
 static void dt_select(void) {
 #if defined(DT_LITEVNA) && defined(DT_S21)
   if (U.conn) { uint8_t c = U.conn; U.conn = 0; U.dirty = true; if (c == 3) dt_part_go(); return; }   // START
@@ -4069,6 +4218,21 @@ static void dt_select(void) {
     break;
   case V_ABOUT: dt_back(); break;
   case V_SAVED: dt_saved_compare(U.sel); break;
+#ifdef DT_LITEVNA
+  case V_NAME:
+    if (U.sel == DT_NAME_OWN) {                    // the keyboard, with the name there is now to change
+      const char *cur = dt_saved_name(DT_SAVED_AREA[U.name_rec].seq);
+      memset(U.kb, 0, sizeof U.kb);
+      if (cur) strncpy(U.kb, cur, DT_NAME_LEN);
+      U.kb_n = (uint8_t)strlen(U.kb); U.kb_sel = 0;
+      dt_go(V_NAMEKB, 0);
+    } else {                                       // No name, or a ready-made one: kept, back to the list
+      dt_name_set(U.name_rec, U.sel == DT_NAME_NONE ? NULL : dt_name_list[U.sel]);
+      dt_go(V_SAVED, U.name_rec);
+    }
+    break;
+  case V_NAMEKB: dt_kb_press(U.kb_sel); break;      // jog push: the key it is on
+#endif
 #ifdef DT_CAL_SETS
   case V_SETS:  U.dirty = true; break;               // a tap or the jog picks the row; SAVE and LOAD act on it
 #endif
@@ -4124,6 +4288,12 @@ static void dt_move(int dir) {
   if (U.conn) return;
 #endif
   if (U.view == V_TUNE) { dt_tune_move(dir); return; }
+#ifdef DT_LITEVNA
+  if (U.view == V_NAMEKB) {                        // the jog walks the keys, row after row
+    U.kb_sel = (uint8_t)((U.kb_sel + DT_KB_COUNT + (dir > 0 ? 1 : -1)) % DT_KB_COUNT); U.dirty = true;
+    return;
+  }
+#endif
   if (U.view == V_COAXT) {                         // jog sets the real length
     if (U.cx_step != 0) return;
     int v = U.cx_len10 + (dir > 0 ? 1 : -1) * dt_cx_steps[U.cx_lstep % 3];
@@ -4273,6 +4443,14 @@ static void dt_key(int k) {
     dt_sets_key(k);
     break;
 #endif
+#ifdef DT_LITEVNA
+  case V_NAMEKB:                                   // BACK, DEL, CLEAR, OK
+    if (k == 0) dt_back();
+    if (k == 1) dt_kb_press(DT_KB_DEL);
+    if (k == 2) { memset(U.kb, 0, sizeof U.kb); U.kb_n = 0; U.dirty = true; }
+    if (k == 3) dt_kb_press(DT_KB_OK);
+    break;
+#endif
   case V_SAVED:
     if (!dt_saved_count() || k == 0) { dt_back(); break; }
     if (k == 1) {
@@ -4285,7 +4463,18 @@ static void dt_key(int k) {
       }
       U.dirty = true;
     }
+#ifdef DT_LITEVNA
+    if (k == 2) {                                   // NAME: the list of names, on the one in use
+      U.name_rec = U.sel; U.del_armed = 0;
+      const char *cur = dt_saved_name(DT_SAVED_AREA[U.sel].seq);
+      int sel = DT_NAME_OWN;                       // no name yet, or one typed: the keyboard row; a ready-made one: that row
+      for (int i = 2; cur && i < DT_NAME_COUNT; i++) if (!strcmp(cur, dt_name_list[i])) sel = i;
+      dt_go(V_NAME, sel);
+    }
+    if (k == 3) dt_saved_compare(U.sel);
+#else
     if (k == 2) dt_saved_compare(U.sel);
+#endif
     break;
   case V_TUNE:
     if (k == 0) dt_go(V_MENU, M_TUNE);
@@ -4481,6 +4670,9 @@ static void dt_touch(int lx, int ly) {
     return;
   }
   if (DT_CONN_ON) return;                          // the connect page has only its two keys
+#ifdef DT_LITEVNA
+  if (U.view == V_NAMEKB) { dt_kb_press(dt_kb_key_at(x, y)); return; }
+#endif
 #ifdef DT_BAND_RC_FIRST
   if (U.view == V_CHAN) {                          // a tap on a cell: that channel
     int cell = dt_chan_at(x, y);
