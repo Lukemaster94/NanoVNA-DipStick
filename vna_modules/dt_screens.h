@@ -177,6 +177,7 @@ typedef struct {
   // Cable Fault (a chart of echo level against distance, ca[] in dB)
   dt_hz_t ant_f; float ant_len[5]; uint8_t ant_vf, ant_feet; const char *ant_band;   // Antenna Calculator: frequency, lengths in m, wire factor %, feet, band name
   uint8_t note_kind;           // note: 0 plain, 1 done (yellow), 2 error (red)
+  uint8_t note_tight;          // a list may draw its rows tighter so that its note shows (Settings, on the country)
   uint8_t avg_n;               // Antenna Check: sweeps averaged (0: off)
   const char *exp_msg;         // Antenna Check, held: the hint or what TO SD did
   float flt_dmax, flt_res, flt_d1, flt_db1, flt_d2, flt_db2;   // metres: the far end of the chart, what it can tell apart, the two strongest echoes

@@ -502,6 +502,12 @@ static void build_list(const dt_model_t *m, int row_h) {
 #else
   const int sect_h = 0;
 #endif
+#ifdef DT_LITEVNA
+  if (m->note_tight && m->note) {                    // the note matters here: tighter rows make room for it
+    int r = (DT_KEYS_Y - DT_STATUS_H - sect_h - 22 - 18 * wrap_lines(DT_W - 36, &dt_font_body, m->note)) / m->n_items;
+    if (r < row_h && r >= 24) row_h = r;
+  }
+#endif
   if (m->n_items * row_h + sect_h > DT_KEYS_Y - DT_STATUS_H) row_h = (DT_KEYS_Y - DT_STATUS_H - sect_h) / m->n_items;
   char num[4];
   for (int i = 0; i < m->n_items; i++, y += row_h) {

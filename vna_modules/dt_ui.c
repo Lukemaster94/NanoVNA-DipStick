@@ -79,6 +79,7 @@ enum { V_MENU, V_CHECK, V_MULTI, V_GROUPS, V_BANDS, V_CAL_SETUP, V_CAL_STEP, V_C
        , V_NAME               // Saved results > NAME: a name for the result, picked from a list (LiteVNA 64)
        , V_NAMEKB             // ... or typed on a keyboard (LiteVNA 64)
        , V_ANT                // Advanced > Antenna Calculator: wire lengths for a frequency (LiteVNA 64)
+       , V_SVC                // Advanced > Radio Services: the radio services of the chosen country, one tap to their frequency (LiteVNA 64)
 #endif
 };
 
@@ -114,7 +115,7 @@ static const struct { const char *name; freq_t f; } dt_loss_tbl[] = {
 enum { M_CHECK, M_MULTI, M_TUNE, M_SWR, M_CABLE, M_SAVED, M_CAL, M_ADV, M_SETTINGS, M_COUNT };
 #ifdef DT_S21
 #ifdef DT_LITEVNA
-enum { A_SMITH, A_RX, A_COAXT, A_PART, A_FAULT, A_ANT, A_LOSS, A_FILTER, A_CHOKE, A_COUNT };   // the last three measure through PORT 2
+enum { A_SMITH, A_RX, A_COAXT, A_PART, A_FAULT, A_ANT, A_SVC, A_LOSS, A_FILTER, A_CHOKE, A_COUNT };   // the last three measure through PORT 2
 #else
 enum { A_SMITH, A_RX, A_COAXT, A_LOSS, A_FILTER, A_CHOKE, A_COUNT };   // the last three measure through PORT 2
 #endif
@@ -710,6 +711,22 @@ static uint16_t dt_names_sum(const dt_names_t *t) {
 }
 static const dt_names_t *dt_names_flash(void) { return (const dt_names_t *)((const uint8_t *)DT_SAVED_AREA + DT_NAMES_OFS); }
 static bool dt_names_ok(const dt_names_t *t) { return t->magic == DT_NAMES_MAGIC && t->check == dt_names_sum(t); }
+// Preferences, in the free room after the names: the country, the favourite bands and a target typed for a
+// band. Frequencies in kHz (a Hz value does not fit 32 bits above 4.29 GHz). A page without it reads as
+// "nothing chosen", so a unit from before keeps everything it had.
+#define DT_PF_FAV 8
+#define DT_PF_TGT 6
+typedef struct { uint16_t magic, check; uint8_t country, nfav; uint8_t fav[DT_PF_FAV]; uint8_t ntgt, tb[DT_PF_TGT]; uint32_t tkhz[DT_PF_TGT]; } dt_prefs_t;
+#define DT_PF_MAGIC 0x5046u
+#define DT_PREFS_OFS (DT_NAMES_OFS + sizeof(dt_names_t))
+#define DT_FAVG DT_GROUPS                                      // the Favourites, one group past the real ones
+static dt_prefs_t dt_pf;                                       // the copy in RAM (all 0xFF until something is kept)
+static uint16_t dt_pf_sum(const dt_prefs_t *t) {
+  const uint8_t *b = (const uint8_t *)&t->country;
+  uint16_t sum = 0x5057;
+  for (unsigned i = 0; i < sizeof *t - offsetof(dt_prefs_t, country); i++) sum = (uint16_t)(sum * 31 + b[i]);
+  return sum;
+}
 // The name kept for a result, or NULL
 static const char *dt_saved_name(uint16_t seq) {
   const dt_names_t *t = dt_names_flash();
@@ -746,6 +763,7 @@ typedef struct { uint16_t magic, check; freq_t lo, hi; } dt_custom_rec_t;
 _Static_assert(DT_SAVED_MAX * sizeof(dt_saved_t) + sizeof(dt_custom_rec_t) <= DT_RESULTS_SIZE, "the custom range fits after the saved results");
 #ifdef DT_LITEVNA
 _Static_assert(DT_NAMES_OFS + sizeof(dt_names_t) <= DT_CUSTOM_REC_OFS, "the names fit between the saved results and the custom range");
+_Static_assert(DT_PREFS_OFS + sizeof(dt_prefs_t) <= DT_CUSTOM_REC_OFS, "the preferences fit between the names and the custom range");
 #endif
 static uint16_t dt_custom_sum(freq_t lo, freq_t hi) { uint32_t x = lo * 31u + hi; return (uint16_t)(x ^ (x >> 16) ^ 0x5AD7u); }
 // A range DipStick can sweep: inside what the unit reaches, the end above the start, 10 kHz or more
@@ -804,6 +822,7 @@ static int dt_saved_image(int skip) {
       m++;
     }
     if (m) { nt->magic = DT_NAMES_MAGIC; nt->check = dt_names_sum(nt); }
+    if (dt_pf.magic == DT_PF_MAGIC) { dt_prefs_t *pf = (dt_prefs_t *)((uint8_t *)spi_buffer + DT_PREFS_OFS); *pf = dt_pf; pf->check = dt_pf_sum(pf); }
   }
 #endif
 #ifdef DT_CUSTOM_RANGE
@@ -840,6 +859,122 @@ static char *dt_fmt_mhz3(char *p, freq_t hz) {
   *p++ = (char)('0' + khz / 100 % 10); *p++ = (char)('0' + khz / 10 % 10); *p++ = (char)('0' + khz % 10);
   *p = 0;
   return p;
+}
+#endif
+
+#ifdef DT_LITEVNA
+// ---- Preferences kept in the saved-results page: load, keep, the country, the favourites, a typed target ----
+static void dt_pf_load(void) {
+  const dt_prefs_t *f = (const dt_prefs_t *)((const uint8_t *)DT_SAVED_AREA + DT_PREFS_OFS);
+  memset(&dt_pf, 0xFF, sizeof dt_pf);
+  if (f->magic == DT_PF_MAGIC && f->check == dt_pf_sum(f) && f->nfav <= DT_PF_FAV && f->ntgt <= DT_PF_TGT) dt_pf = *f;
+  else dt_pf.magic = 0xFFFF;
+}
+static void dt_pf_keep(void) {                      // one flash write of the page, with everything else carried along
+  dt_pf.magic = DT_PF_MAGIC;
+  if (dt_pf.nfav > DT_PF_FAV) dt_pf.nfav = 0;
+  if (dt_pf.ntgt > DT_PF_TGT) dt_pf.ntgt = 0;
+  dt_saved_image(-1);
+  DT_SAVED_WRITE(spi_buffer);
+}
+static int dt_pf_nfav(void) { return dt_pf.magic == DT_PF_MAGIC && dt_pf.nfav <= DT_PF_FAV ? dt_pf.nfav : 0; }
+static bool dt_fav_has(int b) { for (int i = 0; i < dt_pf_nfav(); i++) if (dt_pf.fav[i] == b) return true; return false; }
+// Make a band a favourite, or take it off again. Returns false when there is no room (8).
+static bool dt_fav_toggle(int b) {
+  if (b < 0 || b >= DT_BAND_COUNT) return false;
+  int n = dt_pf_nfav();
+  if (dt_pf.magic != DT_PF_MAGIC) { memset(&dt_pf, 0xFF, sizeof dt_pf); n = 0; }
+  for (int i = 0; i < n; i++) if (dt_pf.fav[i] == b) {
+    for (int j = i; j + 1 < n; j++) dt_pf.fav[j] = dt_pf.fav[j + 1];
+    dt_pf.fav[n - 1] = 0xFF; dt_pf.nfav = (uint8_t)(n - 1); dt_pf_keep(); return true;
+  }
+  if (n >= DT_PF_FAV) return false;
+  dt_pf.fav[n] = (uint8_t)b; dt_pf.nfav = (uint8_t)(n + 1); dt_pf_keep();
+  return true;
+}
+// A target typed for a band (kept), else the one the band should start on: LoRa 868 on the middle LoRaWAN channel, not the band's middle
+freq_t dt_band_target_pref(int b) {
+  if (dt_pf.magic == DT_PF_MAGIC && dt_pf.ntgt <= DT_PF_TGT)
+    for (int i = 0; i < dt_pf.ntgt; i++) if (dt_pf.tb[i] == b) return (freq_t)dt_pf.tkhz[i] * 1000;
+  return b == DT_BAND_LORA_FIRST + 1 ? (freq_t)868300000 : 0;
+}
+// Keep a typed target for a band, or (f 0) take it back to the default
+static void dt_tgt_keep(int b, freq_t f) {
+  if (b < 0 || b >= DT_BAND_COUNT) return;
+  if (dt_pf.magic != DT_PF_MAGIC) { memset(&dt_pf, 0xFF, sizeof dt_pf); dt_pf.nfav = 0; dt_pf.ntgt = 0; }
+  int n = dt_pf.ntgt, at = -1;
+  for (int i = 0; i < n; i++) if (dt_pf.tb[i] == b) at = i;
+  if (!f) {
+    if (at < 0) return;
+    for (int j = at; j + 1 < n; j++) { dt_pf.tb[j] = dt_pf.tb[j + 1]; dt_pf.tkhz[j] = dt_pf.tkhz[j + 1]; }
+    dt_pf.ntgt = (uint8_t)(n - 1);
+  } else {
+    if (at < 0) {
+      if (n >= DT_PF_TGT) { for (int j = 0; j + 1 < n; j++) { dt_pf.tb[j] = dt_pf.tb[j + 1]; dt_pf.tkhz[j] = dt_pf.tkhz[j + 1]; } n--; }   // the oldest makes room
+      at = n; dt_pf.ntgt = (uint8_t)(n + 1);
+    }
+    dt_pf.tb[at] = (uint8_t)b; dt_pf.tkhz[at] = (uint32_t)(f / 1000);
+  }
+  dt_pf_keep();
+}
+
+// Country / region: where this unit is used. It gives the ITU region (band edges, MODE targets) and the radio services.
+typedef struct { const char *name, *info; uint8_t itu; } dt_ctry_t;
+#define DT_CTRY_N 9
+static const dt_ctry_t dt_ctry[DT_CTRY_N] = {
+  {"Europe, R1",        "Europe and the UK. ITU Region 1 = Europe, Africa, Middle East, northern Asia.", 1},
+  {"USA / Canada, R2",  "USA and Canada. ITU Region 2 = North and South America.", 2},
+  {"Australia / NZ, R3","Australia and New Zealand. ITU Region 3 = the rest of Asia, Australia, Oceania.", 3},
+  {"Japan / SE Asia, R3","Japan, Singapore, Malaysia, Taiwan, Thailand. ITU Region 3 = rest of Asia, Oceania.", 3},
+  {"India, R3",         "India. ITU Region 3 = the rest of Asia, Australia, Oceania.", 3},
+  {"South Korea, R3",   "South Korea. ITU Region 3 = the rest of Asia, Australia, Oceania.", 3},
+  {"Other, Region 1",   "Any other country in Region 1: Europe, Africa, Middle East, northern Asia. No services listed.", 1},
+  {"Other, Region 2",   "Any other country in Region 2: North and South America. No services listed.", 2},
+  {"Other, Region 3",   "Any other country in Region 3: rest of Asia, Australia, Oceania. No services listed.", 3},
+};
+// The country in use: the one kept if it still fits the ITU region, else what the region alone says
+static int dt_country(void) {
+  if (dt_pf.magic == DT_PF_MAGIC && dt_pf.country < DT_CTRY_N && dt_ctry[dt_pf.country].itu == dt_itu) return dt_pf.country;
+  return dt_itu == DT_ITU_R1 ? 6 : dt_itu == DT_ITU_R3 ? 8 : 7;
+}
+static void dt_country_set(int c) {
+  if (dt_pf.magic != DT_PF_MAGIC) { memset(&dt_pf, 0xFF, sizeof dt_pf); dt_pf.nfav = 0; dt_pf.ntgt = 0; }
+  dt_pf.country = (uint8_t)c;
+  dt_itu_store(dt_ctry[c].itu);
+  dt_itu_apply(dt_ctry[c].itu);
+  dt_pf_keep();
+}
+
+// Radio services per country. The frequency is the one to tune an antenna for: a default channel, or the middle of
+// a sub-band or range. Sources: LoRaWAN Regional Parameters / The Things Network frequency plans (EU868 default
+// channels 868.1 / .3 / .5, US915 and AU915 sub-band 2, AS923 join channels, IN865, KR920 uplinks), the Meshtastic
+// documentation (EU_868 869.525, EU_433 433.875, US slot 20 906.875), the MeshCore EU/UK (Narrow) preset 869.618,
+// Wi-Fi HaLow 863-868 MHz in Europe and 902-928 MHz in the USA.
+typedef struct { uint16_t mask; const char *name; uint32_t khz; } dt_svc_t;
+static const dt_svc_t dt_svc[] = {
+  {1 << 0, "LoRaWAN EU868",     868300}, {1 << 0, "Meshtastic EU 868", 869525}, {1 << 0, "Meshtastic EU 433", 433875},
+  {1 << 0, "MeshCore EU/UK",    869618}, {1 << 0, "Wi-Fi HaLow EU",    865500},
+  {1 << 1, "LoRaWAN US915",     904600}, {1 << 1, "Meshtastic US",     906875}, {1 << 1, "Wi-Fi HaLow US",    915000},
+  {1 << 2, "LoRaWAN AU915",     917500},
+  {1 << 3, "LoRaWAN AS923",     923200},
+  {1 << 4, "LoRaWAN IN865",     865500},
+  {1 << 5, "LoRaWAN KR920",     922700},
+};
+static int dt_svc_n(void) {
+  int n = 0, c = dt_country();
+  for (unsigned i = 0; i < sizeof dt_svc / sizeof dt_svc[0]; i++) if (dt_svc[i].mask & (1u << c)) n++;
+  return n;
+}
+static const dt_svc_t *dt_svc_at(int k) {
+  int c = dt_country();
+  for (unsigned i = 0; i < sizeof dt_svc / sizeof dt_svc[0]; i++) if (dt_svc[i].mask & (1u << c)) { if (!k--) return &dt_svc[i]; }
+  return NULL;
+}
+static void dt_goto_freq(freq_t f);
+static void dt_svc_go(int k) {
+  const dt_svc_t *v = dt_svc_at(k);
+  if (v) dt_goto_freq((freq_t)v->khz * 1000);
+  else dt_go(V_SETTINGS, S_ITU);                    // nothing listed: pick the country
 }
 #endif
 
@@ -950,6 +1085,7 @@ static const char *const dt_adv_notes[] = {
   "What a coil or a capacitor on PORT 1 is worth, in nH to mH or pF to uF, with its Q and self-resonance.",
   "Where a cable is open, shorted, kinked or badly joined: echoes against distance, from the length of a few metres up to a hundred. The cable's far end shows too.",
   "How long to cut the wire for a frequency: a dipole, a quarter-wave vertical with radials, or a full-wave loop. Then straight to Antenna Check.",
+  "LoRaWAN, Meshtastic, MeshCore and Wi-Fi HaLow for your country: one tap opens Antenna Check on their frequency.",
 #endif
 #ifdef DT_S21
   "Loss or gain through whatever joins PORT 1 to PORT 2, across the band or wide. Needs the THRU step.",
@@ -1007,6 +1143,8 @@ static const char *dt_help_text(uint8_t view) {
   case V_ANT:      return "#ANTENNA CALCULATOR\nType the frequency you want to use. It shows how long to cut a dipole (both legs and each leg), a quarter-wave vertical with its radials, and a full-wave loop.\n"
                           "#WIRE FACTOR\nBare wire in free air needs about 95 percent of the wavelength. Insulated wire, thick tubing or a nearby roof or tree need 2 to 5 percent shorter: change the factor with the jog or FACTOR.\n"
                           "#THEN TRIM\nCut a little long. CHECK opens Antenna Check on this frequency: SHORTEN or LENGTHEN tells which way to trim. The lengths are for the wire only, not the feed line.";
+  case V_SVC:      return "#RADIO SERVICES\nLoRaWAN, Meshtastic, MeshCore and Wi-Fi HaLow for the country chosen in Settings. Tap one: Antenna Check opens on its frequency. Wide services show their middle.\n"
+                          "#WHAT IS LISTED\nOnly what was checked against the LoRaWAN Regional Parameters, the Meshtastic documentation, the MeshCore community page or Wi-Fi HaLow documents. Nothing else is guessed.";
   case V_PART:     return "#COIL / CAPACITOR\nPut a coil or capacitor on PORT 1 and press START. Every calibrated range is swept, and it shows what the part is worth, its Q and its own self-resonance.\n"
                           "Above that resonance a coil acts as a capacitor and a capacitor as a coil, so only the part below half of it is used, and corrected.\n"
                           "#WHAT IT CAN READ\n5 to 800 " OHM " of reactance at some calibrated frequency: with HF ALL about 0.1 to 85 uH and 6 pF to 20 nF, VHF/UHF adds smaller parts. Else: too large or too small.\n"
@@ -1077,7 +1215,12 @@ static const char *dt_help_text(uint8_t view) {
 #endif
 #endif
   case V_SETTINGS: return "#SETTINGS\nReference 75 " OHM " is for TV coax and 75 " OHM " antennas: SWR and the Smith chart are worked out against 75 " OHM ". Calibrate with your normal 50 " OHM " LOAD as usual.\n"
+#ifdef DT_LITEVNA
+                          "#COUNTRY / REGION\nSets the ITU region (band edges, MODE targets) and the Radio Services list.\n"
+                          "#ITU REGIONS\n1 Europe, Africa, Middle East, N Asia. 2 Americas. 3 rest of Asia, Oceania.\n"
+#else
                           "#ITU REGION\nPicks the IARU band plan for Antenna Check MODE targets and for band edges that differ by region (40m, 80m, 160m, 2m, 70cm). Region 2 is the Americas default.\n"
+#endif
                           "#TOUCH CALIBRATION\nUse the stylus or a fingernail, not a fingertip, or taps land a little off.\n"
 #ifdef DT_LITEVNA
                           "#CAL SETS\nSets of calibrations on the SD card, for example the unit alone and with cables."
@@ -1137,7 +1280,7 @@ static void dt_drop_nav(void) {
   bool drop = false;
   if (U.conn) return;
   switch (U.view) {
-  case V_MENU: case V_ADV: case V_GROUPS: case V_BANDS: case V_CAL_SETUP: case V_SETTINGS: case V_CUSTOM: case V_NAME:
+  case V_MENU: case V_ADV: case V_GROUPS: case V_BANDS: case V_CAL_SETUP: case V_SETTINGS: case V_CUSTOM: case V_NAME: case V_SVC:
 #ifdef DT_BAND_RC_FIRST
   case V_CHAN:
 #endif
@@ -1408,10 +1551,11 @@ static void dt_build_model(void) {
   case V_ADV: {
 #ifdef DT_S21
 #ifdef DT_LITEVNA
-    static const char *const labels[A_COUNT] = {"Smith Chart", "R + jX Chart", "Coax Test", "Coil / Capacitor", "Cable Fault", "Antenna Calculator", "Loss / Gain", "Filter Check", "Choke Check"};
+    static const char *const labels[A_COUNT] = {"Smith Chart", "R + jX Chart", "Coax Test", "Coil / Capacitor", "Cable Fault", "Antenna Calculator", "Radio Services", "Loss / Gain", "Filter Check", "Choke Check"};
     M.items[A_PART].value = "PORT 1";
     M.items[A_FAULT].value = "PORT 1";
     M.items[A_ANT].value = "no cable";
+    M.items[A_SVC].value = dt_ctry[dt_country()].name;
 #else
     static const char *const labels[A_COUNT] = {"Smith Chart", "R + jX Chart", "Coax Test", "Loss / Gain", "Filter Check", "Choke Check"};
 #endif
@@ -1590,9 +1734,38 @@ static void dt_build_model(void) {
 #ifdef DT_BAND_PICK
     if (U.band_pick) { M.n_items = DT_GROUPS; M.note = "Pick a group, then the band for this screen."; }
 #endif
+#ifdef DT_LITEVNA
+    if (dt_pf_nfav()) {                            // the Favourites, last: nothing changes for anyone who has none
+      static char fav[14];
+      char *t = dt_fmt_uint(fav, (uint32_t)dt_pf_nfav()); strcpy(t, dt_pf_nfav() == 1 ? " band" : " bands");
+      M.items[M.n_items].label = "Favourites"; M.items[M.n_items].value = fav; M.n_items++;
+    }
+#endif
     dt_set_keys(dt_band >= 0 ? "BACK" : "MENU", "UP", "DOWN", "SELECT");
     break;
   case V_BANDS: {
+#ifdef DT_LITEVNA
+    bool fg = U.group == DT_FAVG;
+    M.screen = DT_SCR_LIST; M.title = fg ? "FAVOURITES" : dt_groups[U.group].name;
+    int first = fg ? 0 : dt_groups[U.group].first, n = fg ? dt_pf_nfav() : dt_groups[U.group].count;
+    for (int i = 0; i < n && i < DT_LIST_MAX; i++) {
+      int b = fg ? dt_pf.fav[i] : first + i;
+      int slot = dt_band_cal_slot(b);
+      M.items[i].label = dt_bands[b].name;
+      M.items[i].value = slot >= 0 ? dt_cal_label(slot, b) : "NO CAL";
+      M.items[i].value_warn = slot < 0;
+      if (dt_fav_has(b)) {                           // a favourite says so, in the good colour
+        static char fv[DT_LIST_MAX][28];
+        char *t = fv[i]; strcpy(t, "FAV \x80 "); strcat(t, M.items[i].value); M.items[i].value = t; M.items[i].value_good = 1;
+      }
+    }
+    M.n_items = n;
+    { int cur = fg ? dt_pf.fav[U.sel < n ? U.sel : 0] : first + U.sel;
+      M.note = fg ? "The bands you keep close. FAV TAKES OFF the one marked." : "FAV keeps a band in your Favourites: its own group, last in the BANDS list.";
+      if (!fg && !n) cur = -1;
+      dt_set_keys("BACK", n && dt_fav_has(cur) ? "UNFAV" : "FAV", "DOWN", "SELECT"); }
+    break;
+#else
     M.screen = DT_SCR_LIST; M.title = dt_groups[U.group].name;
     int first = dt_groups[U.group].first, n = dt_groups[U.group].count;
     for (int i = 0; i < n && i < DT_LIST_MAX; i++) {
@@ -1604,6 +1777,7 @@ static void dt_build_model(void) {
     M.n_items = n;
     dt_set_keys("BACK", "UP", "DOWN", "SELECT");
     break;
+#endif
   }
   case V_CAL_SETUP:
     M.screen = DT_SCR_LIST; M.title = "CALIBRATE"; M.cal = dt_cal_state();
@@ -1781,7 +1955,11 @@ static void dt_build_model(void) {
     M.items[S_RESTORE].value_warn = U.sd_armed;
 #endif
     M.items[S_REF].label = "Reference";             M.items[S_REF].value = (DT_CFG_FLAGS & DT_FLAG_Z75) ? "75 " OHM : "50 " OHM;
+#ifdef DT_LITEVNA
+    M.items[S_ITU].label = "Country / region";      M.items[S_ITU].value = dt_ctry[dt_country()].name;
+#else
     M.items[S_ITU].label = "ITU region";            M.items[S_ITU].value = dt_itu_name(dt_itu);
+#endif
     { static const char *const gen[3] = {"Si5351", "MS5351", "SWC5351"};
       M.items[S_GEN].label = "Generator chip";      M.items[S_GEN].value = gen[config._band_mode < 3 ? config._band_mode : 0]; }
 #ifdef DT_PORT_EXT
@@ -1794,6 +1972,7 @@ static void dt_build_model(void) {
     M.items[S_ABOUT].label = "About";
     M.n_items = S_COUNT;
 #ifdef DT_LITEVNA
+    M.note_tight = U.sel == S_ITU;
     M.sect_n = 4;
     M.sect_at[0] = S_THEME; M.sect_name[0] = "DISPLAY AND CONTROLS";
     M.sect_at[1] = S_REF;   M.sect_name[1] = "MEASURING";
@@ -1816,7 +1995,11 @@ static void dt_build_model(void) {
            : U.sel == S_GEN ? "Must match the H4's oscillator chip (most new ones are MS5351). Wrong = bad readings above 300 MHz."
            : U.sel == S_DFU ? "Press twice: the screen goes dark, ready for a new firmware over USB. Switch off and on to cancel."
            : U.sel == S_REF ? "75 " OHM " for TV coax and 75 " OHM " antennas. Calibrate with the usual 50 " OHM " LOAD."
+#ifdef DT_LITEVNA
+           : U.sel == S_ITU ? dt_ctry[dt_country()].info
+#else
            : U.sel == S_ITU ? "IARU Region 1 Europe/Africa, 2 Americas, 3 Asia-Pacific. Sets Antenna Check MODE targets and band edges."
+#endif
            : U.sel == S_TOUCH ? "Use the stylus or a fingernail, not a fingertip. A fingertip gives a rough calibration, and taps then land a little off."
 #if defined(DT_DEEPVNA)
            : U.sel == S_SCREEN ? "Pick Flipped if the picture is upside down with the ports on top. Touch and the knob follow."
@@ -2220,6 +2403,22 @@ static void dt_build_model(void) {
     dt_set_keys("BACK", "AGAIN", NULL, NULL); M.key_wide_last = 1;
     break;
   }
+  case V_SVC: {
+    static char fr[DT_LIST_MAX][14];
+    M.screen = DT_SCR_LIST; M.title = "RADIO SERVICES";
+    int n = dt_svc_n();
+    for (int i = 0; i < n; i++) {
+      const dt_svc_t *v = dt_svc_at(i);
+      M.items[i].label = v->name;
+      char *t = dt_fmt_mhz3(fr[i], (freq_t)v->khz * 1000); strcpy(t, " MHz"); M.items[i].value = fr[i];
+    }
+    if (!n) { M.items[0].label = "No services listed"; M.items[0].value = "Settings"; n = 1; }
+    M.n_items = n;
+    M.note = dt_svc_n() ? "Your country: change it in Settings. One tap opens Antenna Check on that frequency. Wider services show their middle."
+                        : "Nothing checked is listed for this country yet. Pick another one in Settings > Country / region.";
+    dt_set_keys("BACK", "UP", "DOWN", "SELECT");
+    break;
+  }
   case V_ANT: {
     M.screen = DT_SCR_ANT; M.title = "ANTENNA CALCULATOR";
     M.ant_f = U.ant_f; M.ant_vf = U.ant_vf ? U.ant_vf : 95; M.ant_feet = !(DT_CFG_FLAGS & DT_FLAG_METRES);
@@ -2588,6 +2787,9 @@ void dt_ui_start(void) {
   dt_itu_apply(dt_itu_load());                     // band edges + MODE table for the saved region
 #ifdef DT_CUSTOM_RANGE
   dt_custom_load();                                // the custom range, if one was kept
+#ifdef DT_LITEVNA
+  dt_pf_load();                                    // country, favourites and typed targets
+#endif
 #endif
   // Once: bring over calibrations from the stock layout (factory or DipStick 0.6)
   if (!(DT_CFG_FLAGS & DT_FLAG_IMPORTED)) {
@@ -3623,7 +3825,7 @@ static int dt_list_len(void) {
 #endif
 #ifdef DT_CUSTOM_RANGE
 #ifdef DT_SCAN_GROUPS
-    case V_GROUPS:    return DT_GROUPS + (U.scan_pick || U.band_pick ? 0 : 1);   // and Custom range, not for a scan nor a band pick
+    case V_GROUPS:    return DT_GROUPS + (U.scan_pick || U.band_pick ? 0 : 1) + (!U.scan_pick && dt_pf_nfav() ? 1 : 0);   // and Custom range, not for a scan nor a band pick; and the Favourites
 #else
     case V_GROUPS:    return DT_GROUPS + 1;        // and Custom range
 #endif
@@ -3634,7 +3836,11 @@ static int dt_list_len(void) {
 #ifdef DT_BAND_RC_FIRST
     case V_CHAN:      return 40;                   // the cells of the channel table
 #endif
+#ifdef DT_LITEVNA
+    case V_BANDS:     return U.group == DT_FAVG ? dt_pf_nfav() : dt_groups[U.group].count;
+#else
     case V_BANDS:     return dt_groups[U.group].count;
+#endif
     case V_CAL_SETUP: return dt_band >= 0 ? DT_CAL_PRESETS + 1 : DT_CAL_PRESETS;
     case V_SETTINGS:  return S_COUNT;
 #ifdef DT_CAL_SETS
@@ -3643,6 +3849,7 @@ static int dt_list_len(void) {
     case V_SAVED:     return dt_saved_count();
 #ifdef DT_LITEVNA
     case V_NAME:      return DT_NAME_COUNT;
+    case V_SVC:       return dt_svc_n() ? dt_svc_n() : 1;
 #endif
   }
   return 0;
@@ -3777,7 +3984,7 @@ static void dt_back(void) {
 #else
     case V_GROUPS:    dt_go(dt_band >= 0 ? V_CHECK : V_MENU, 0); break;
 #endif
-    case V_BANDS:     dt_go(V_GROUPS, U.group); break;
+    case V_BANDS:     dt_go(V_GROUPS, U.group == DT_GROUPS ? (U.band_pick ? DT_GROUPS : DT_GROUPS + 1) : U.group); break;
     case V_CAL_SETUP: dt_go(V_MENU, M_CAL); break;
     // An abandoned calibration: dt_cal_begin() cleared the one in use, so load the saved one
     // again (as Lite does). Without this the menu said NEEDED and readings were uncalibrated
@@ -3837,6 +4044,7 @@ static void dt_back(void) {
 #ifdef DT_LITEVNA
     case V_PART:      dt_go(V_ADV, A_PART); break;
     case V_ANT:       dt_go(V_ADV, A_ANT); break;
+    case V_SVC:       dt_go(V_ADV, A_SVC); break;
 #endif
     case V_ADV:       dt_go(V_MENU, M_ADV); break;
     case V_CABLE:
@@ -4542,6 +4750,9 @@ static void dt_kp_enter(uint32_t unit) {
     if (f < frequency0 || f > frequency1) { U.kp_err = "Outside this band's sweep"; U.dirty = true; return; }
 #endif
     dt_target_freq = f;
+#ifdef DT_LITEVNA
+    if (dt_band >= 0 && dt_band < DT_BAND_COUNT) dt_tgt_keep(dt_band, f);   // kept for this band, also after a restart; RESET takes it back
+#endif
     dt_go(V_CHECK, 0);
     return;
   }
@@ -4652,6 +4863,7 @@ static void dt_select(void) {
 #ifdef DT_LITEVNA
   case V_PART: dt_part_go(); break;               // jog push: AGAIN
   case V_ANT: dt_goto_freq(U.ant_f); break;       // jog push: CHECK
+  case V_SVC: dt_svc_go(U.sel); break;            // a tap or the jog: that service's frequency
 #endif
   case V_CABLE_TBL: dt_back(); break;
   case V_MENU:
@@ -4680,6 +4892,7 @@ static void dt_select(void) {
     if (U.sel == A_PART) { dt_part_open(); break; }
     if (U.sel == A_FAULT) { dt_fault_open(); break; }
     if (U.sel == A_ANT) { dt_ant_open(); break; }
+    if (U.sel == A_SVC) { dt_go(V_SVC, 0); break; }
 #endif
     if (U.sel == A_COAXT) { U.cx_step = 0; U.cx_err = 0; if (!U.cx_lstep) U.cx_lstep = 1; dt_go(V_COAXT, 0); }
     else if (U.sel < A_COAXT) { U.chart_adv = 1; dt_chart_open(DT_CHART_SMITH + U.sel - A_SMITH); }
@@ -4721,6 +4934,9 @@ static void dt_select(void) {
       break;
     }
 #endif
+#ifdef DT_LITEVNA
+    if (dt_pf_nfav() && U.sel == dt_list_len() - 1) { U.group = DT_FAVG; dt_go(V_BANDS, 0); break; }   // the Favourites
+#endif
 #ifdef DT_CUSTOM_RANGE
     if (U.sel == DT_GROUPS) { dt_custom_open(); break; }
 #endif
@@ -4731,7 +4947,11 @@ static void dt_select(void) {
     dt_go(V_BANDS, sel);
     break;
   }
+#ifdef DT_LITEVNA
+  case V_BANDS:     dt_open_band(U.group == DT_FAVG ? dt_pf.fav[U.sel < dt_pf_nfav() ? U.sel : 0] : dt_groups[U.group].first + U.sel); break;
+#else
   case V_BANDS:     dt_open_band(dt_groups[U.group].first + U.sel); break;
+#endif
 #ifdef DT_BAND_RC_FIRST
   case V_CHAN:
     { int cb = U.sel / 8 < 5 ? U.sel / 8 : 0, ci = U.sel % 8;
@@ -4764,9 +4984,15 @@ static void dt_select(void) {
       case S_EXT:    dt_kp_open_ext(); return;
 #endif
       case S_ITU: {
+#ifdef DT_LITEVNA
+        int r = dt_ctry[(dt_country() + 1) % DT_CTRY_N].itu;
+        dt_country_set((dt_country() + 1) % DT_CTRY_N);
+#else
         int r = dt_itu >= DT_ITU_R3 ? DT_ITU_R1 : dt_itu + 1;
         dt_itu_store(r);
         dt_itu_apply(r);
+#endif
+        (void)r;
         if (dt_band >= 0) dt_select_band(dt_band);   // refresh sweep to the region's band edges
         break;
       }
@@ -5197,7 +5423,12 @@ static void dt_key(int k) {
     }
 #endif
     else if (U.kp_target) {                        // BACK, RESET, kHz, MHz (with GHz: BACK, RESET, kHz, GHz, MHz)
-      if (k == 1) { dt_mode_apply(); dt_go(V_CHECK, 0); }
+      if (k == 1) {
+#ifdef DT_LITEVNA
+        if (dt_band >= 0 && dt_band < DT_BAND_COUNT) dt_tgt_keep(dt_band, 0);   // the kept target goes too
+#endif
+        dt_mode_apply(); dt_go(V_CHECK, 0);
+      }
       if (k == 2) dt_kp_enter(1000);
 #ifdef DT_FREQ64
       if (k == 3) dt_kp_enter(1000000);
@@ -5246,6 +5477,22 @@ static void dt_key(int k) {
       if (k == 3 && use) dt_cx_use_vf();
     }
     break;
+#ifdef DT_LITEVNA
+  case V_BANDS:                                    // BACK, FAV, (DOWN), SELECT
+    if (k == 0) dt_back();
+    if (k == 1) {
+      int n = dt_list_len();
+      if (n) {
+        int b = U.group == DT_FAVG ? dt_pf.fav[U.sel < n ? U.sel : 0] : dt_groups[U.group].first + U.sel;
+        if (!dt_fav_toggle(b)) { U.exp_msg = NULL; }
+        if (U.group == DT_FAVG) { int m = dt_pf_nfav(); if (!m) { dt_go(V_GROUPS, DT_GROUPS + (U.band_pick ? 0 : 1)); break; } if (U.sel >= m) U.sel = (uint8_t)(m - 1); }
+        U.dirty = true;
+      }
+    }
+    if (k == 2) dt_move(1);
+    if (k == 3) dt_select();
+    break;
+#endif
   default:                                         // lists: BACK or MENU, UP, DOWN, SELECT
     if (k == 0) dt_back();
     if (k == 1) dt_move(-1);

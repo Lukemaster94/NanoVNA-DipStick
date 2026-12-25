@@ -129,7 +129,7 @@ static const freq_t dt_mode_hz[3][DT_BAND_COUNT][DT_MODE_COUNT - 1] = {
     /* 33cm  */ {902100000UL,        0, 902100000UL,         0,927500000UL },
     /* 23cm  */ {1296100000UL,       0,1296100000UL,         0,1294500000UL },
     /* LoRa433*/{        0, 433920000UL,         0,         0,         0 },
-    /* LoRa868*/{        0, 866500000UL,         0,         0,         0 },
+    /* LoRa868*/{        0, 868300000UL,         0,         0,         0 },
     /* LoRa915*/{        0, 915000000UL,         0,         0,         0 },
     /* Air   */ {        0,         0,         0, 127500000UL,         0 },
     /* MURS  */ {        0,         0,         0,         0, 153210000UL },
@@ -159,7 +159,7 @@ static const freq_t dt_mode_hz[3][DT_BAND_COUNT][DT_MODE_COUNT - 1] = {
     /* 33cm  */ {902100000UL,        0, 902100000UL,         0,927500000UL },
     /* 23cm  */ {1296100000UL,       0,1296100000UL,         0,1294500000UL },
     /* LoRa433*/{        0, 433920000UL,         0,         0,         0 },
-    /* LoRa868*/{        0, 866500000UL,         0,         0,         0 },
+    /* LoRa868*/{        0, 868300000UL,         0,         0,         0 },
     /* LoRa915*/{        0, 915000000UL,         0,         0,         0 },
     /* Air   */ {        0,         0,         0, 127500000UL,         0 },
     /* MURS  */ {        0,         0,         0,         0, 153210000UL },
@@ -189,7 +189,7 @@ static const freq_t dt_mode_hz[3][DT_BAND_COUNT][DT_MODE_COUNT - 1] = {
     /* 33cm  */ {902100000UL,        0, 902100000UL,         0,927500000UL },
     /* 23cm  */ {1296100000UL,       0,1296100000UL,         0,1294500000UL },
     /* LoRa433*/{        0, 433920000UL,         0,         0,         0 },
-    /* LoRa868*/{        0, 866500000UL,         0,         0,         0 },
+    /* LoRa868*/{        0, 868300000UL,         0,         0,         0 },
     /* LoRa915*/{        0, 915000000UL,         0,         0,         0 },
     /* Air   */ {        0,         0,         0, 127500000UL,         0 },
     /* MURS  */ {        0,         0,         0,         0, 153210000UL },
@@ -259,10 +259,17 @@ void dt_itu_apply(int region) {
   dt_mode_apply();
 }
 
+#ifdef DT_LITEVNA
+freq_t dt_band_target_pref(int band);   // dt_ui.c
+#endif
 freq_t dt_mode_target(int band, int mode) {
   if (band < 0 || band >= DT_BANDS_ALL) return 0;
-  if (mode <= DT_MODE_BAND || mode >= DT_MODE_COUNT)
+  if (mode <= DT_MODE_BAND || mode >= DT_MODE_COUNT) {
+#ifdef DT_LITEVNA
+    if (band < DT_BAND_COUNT) { freq_t o = dt_band_target_pref(band); if (o) return o; }   // a target typed for this band, or LoRa 868 on 868.3
+#endif
     return dt_band_center(band);
+  }
 #ifdef DT_CUSTOM_RANGE
   if (band == DT_BAND_CUSTOM) return 0;            // a typed range has no band plan: its middle only
 #endif
