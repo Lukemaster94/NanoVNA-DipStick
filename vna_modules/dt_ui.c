@@ -1245,6 +1245,12 @@ static void dt_build_model(void) {
     M.items[A_SMITH].value = M.items[A_RX].value = dt_band >= 0 ? dt_bands[dt_band].name : NULL;
     M.items[A_COAXT].value = "Z0, VF";
     M.n_items = A_COUNT;
+#if defined(DT_LITEVNA) && defined(DT_S21)
+    M.sect_n = 3;
+    M.sect_at[0] = A_SMITH; M.sect_name[0] = "CHARTS";
+    M.sect_at[1] = A_COAXT; M.sect_name[1] = "CABLES AND PARTS";
+    M.sect_at[2] = A_LOSS;  M.sect_name[2] = "THROUGH PORT 2";
+#endif
     M.note = dt_adv_notes[U.sel < A_COUNT ? U.sel : 0];
     dt_set_keys("MENU", "UP", "DOWN", "OPEN");
     break;
@@ -1598,6 +1604,13 @@ static void dt_build_model(void) {
     M.items[S_DFU].value_warn = U.dfu_armed;
     M.items[S_ABOUT].label = "About";
     M.n_items = S_COUNT;
+#ifdef DT_LITEVNA
+    M.sect_n = 4;
+    M.sect_at[0] = S_THEME; M.sect_name[0] = "DISPLAY AND CONTROLS";
+    M.sect_at[1] = S_REF;   M.sect_name[1] = "MEASURING";
+    M.sect_at[2] = S_SETS;  M.sect_name[2] = "SD CARD";
+    M.sect_at[3] = S_DFU;   M.sect_name[3] = "DEVICE";
+#endif
     M.note =
 #ifdef DT_CAL_SETS
              U.sel == S_EXPORT
@@ -4932,13 +4945,22 @@ static void dt_touch(int lx, int ly) {
   int row_h = U.view == V_MENU || U.view == V_ADV ? DT_MENU_ROW_H : DT_LIST_ROW_H;
 #endif
 #ifdef DT_LITEVNA
-  if (U.view == V_MENU && M.sect_n && y >= DT_STATUS_H) {     // the main menu has captions between its groups
+  if ((U.view == V_MENU || U.view == V_ADV || U.view == V_SETTINGS) && M.sect_n && y >= DT_STATUS_H) {   // captions between the groups of rows
+    int rh = DT_SECT_ROW_H;
+    if (M.n_items * rh + M.sect_n * DT_SECT_H > DT_KEYS_Y - DT_STATUS_H) rh = (DT_KEYS_Y - DT_STATUS_H - M.sect_n * DT_SECT_H) / M.n_items;   // as build_list tightens
     int yy = DT_STATUS_H;
     for (int i = 0; i < M.n_items; i++) {
       int top = yy;                                           // a tap on a caption counts for the row under it
       for (int s = 0; s < M.sect_n; s++) if (M.sect_at[s] == i) yy += DT_SECT_H;
-      yy += DT_SECT_ROW_H;
-      if (y >= top && y < yy) { U.sel = i; dt_select(); return; }
+      yy += rh;
+      if (y >= top && y < yy) {
+        if (i != U.sel) { U.del_armed = 0; U.sd_armed = 0; U.sd_msg = NULL; U.dfu_armed = 0; U.cal_armed = 0; DT_SETS_RESET
+#ifdef DT_CAL_EVERYTHING
+          U.clr_armed = 0;
+#endif
+        }
+        U.sel = i; dt_select(); return;
+      }
     }
     return;
   }
