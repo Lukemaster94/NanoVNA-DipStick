@@ -1868,8 +1868,8 @@ static void dt_build_model(void) {
 #ifdef DT_BAND_PICK
     M.keys[4] = "BAND";
 #ifdef DT_LITEVNA
-    M.keys[2] = dt_hold ? "RESUME" : "HOLD";       // the charts' third key (the arrows are not drawn)
-    M.keys[1] = U.mkb_on ? "CLEAR B" : "MARK B";   // a second marker: B stays where it is, the jog moves A, the difference is written under the chart
+    M.keys[1] = dt_hold ? "RESUME" : "HOLD";       // HOLD is the first key on the left on every screen that sweeps (the arrows are not drawn)
+    M.keys[2] = U.mkb_on ? "CLEAR B" : "MARK B";   // a second marker: B stays where it is, the jog moves A, the difference is written under the chart
 #endif
 #endif
     break;
@@ -4841,12 +4841,12 @@ static void dt_key(int k) {
 #endif
     if (k == 0) dt_back();
 #if defined(DT_LITEVNA) && defined(DT_BAND_PICK)
-    if (k == 1) { if (U.mkb_on) U.mkb_on = 0; else { U.mkb = U.mk; U.mkb_on = 1; U.mk_set = 1; } U.dirty = true; }   // B where A is now; A stays where the jog leaves it
+    if (k == 1) dt_hold_toggle();
+    if (k == 2) { if (U.mkb_on) U.mkb_on = 0; else { U.mkb = U.mk; U.mkb_on = 1; U.mk_set = 1; } U.dirty = true; }   // B where A is now; A stays where the jog leaves it
 #else
     if (k == 1) { dt_band_step(-1); U.mk_set = 0; }
 #endif
 #if defined(DT_LITEVNA) && defined(DT_BAND_PICK)
-    if (k == 2) dt_hold_toggle();
 #else
     if (k == 2) { dt_band_step(1); U.mk_set = 0; }
 #endif
