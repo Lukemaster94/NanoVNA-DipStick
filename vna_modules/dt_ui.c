@@ -979,6 +979,18 @@ static const dt_svc_t dt_svc[] = {
   {1 << 0, 4, "LTE 2100",         2045000, 1920000, 2170000}, {1 << 0, 4, "LTE 2600",     2595000, 2500000, 2690000},
   {1 << 0, 4, "5G n78",           3550000, 3300000, 3800000},
   {DT_SVC_ALL, 4, "WLAN 5.8 GHz", 5800000, 5725000, 5875000},
+  // max20: Freenet 149.01875-149.11875 (Bundesnetzagentur Vfg 60/2019); GPS L1 1575.42 and L2 1227.60, bands 20.46 MHz wide
+  // (IS-GPS-200); radiosonde bands 400.15-406 and 1668.4-1700 (ITU-R RS.1263); ADS-B 1090 and 978 UAT (US); FM broadcast 87.5-108
+  // in Region 1 and 76-95 in Japan; DECT 1880-1900 (ETSI); LTE 800 = band 20, 791-862. Homematic and ExpressLRS name only the
+  // 868 MHz band (863-870) and ExpressLRS FCC the 902-928 band; no centre frequency is given at the source.
+  {1 << 0, 0, "ELRS EU 868",       866500, 863000, 870000}, {1 << 1, 0, "ELRS FCC 915",     915000, 902000, 928000},
+  {1 << 0, 1, "Homematic 868",     866500, 863000, 870000},
+  {1 << 0, 2, "Freenet (DE)",      149068, 149019, 149119},
+  {1 << 0, 3, "FM radio",           97750, 87500, 108000}, {1 << 3, 3, "FM radio Japan",    85500, 76000, 95000},
+  {DT_SVC_ALL, 3, "GPS L1",       1575420, 1565190, 1585650}, {DT_SVC_ALL, 3, "GPS L2",   1227600, 1217370, 1237830},
+  {DT_SVC_ALL, 3, "ADS-B 1090",   1090000, 0, 0}, {1 << 1, 3, "ADS-B UAT 978",   978000, 0, 0},
+  {DT_SVC_ALL, 3, "Sonde 400 MHz", 403075, 400150, 406000}, {DT_SVC_ALL, 3, "Sonde 1680 MHz", 1684200, 1668400, 1700000},
+  {1 << 0, 4, "LTE 800",           826500, 791000, 862000}, {1 << 0, 4, "DECT",            1890000, 1880000, 1900000},
 };
 #define DT_SVC_N (sizeof dt_svc / sizeof dt_svc[0])
 // The services of this country in group g (g < 0: every group), and the k-th of them
