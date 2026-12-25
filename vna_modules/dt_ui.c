@@ -948,7 +948,11 @@ static const char *dt_help_text(uint8_t view) {
                           "Push the jog or tap MODE for the next mode. Roll the jog to nudge the TARGET, or tap it to type an exact frequency; RESET there puts it back.\n"
 #endif
                           "#TRIMMING\nSHORTEN: the dip is below your target, so the antenna is too long. LENGTHEN: it is too short.\n"
+                          #ifdef DT_LITEVNA
+                          "#KEYS\nBAND opens the list, SAVE keeps the result to compare later, HOLD freezes the reading.";
+#else
                           "#KEYS\nThe arrows step bands, BAND opens the list, SAVE keeps the result to compare later.";
+#endif
   case V_MULTI:    return "#MULTI-BAND SCAN\nSweeps every band of a group, one at a time, and shows the best SWR and its frequency in each. Good for fan dipoles, EFHWs and verticals.\n"
 #ifdef DT_SCAN_GROUPS
                           "GROUP lists the groups of bands to scan. Select a band to open it in Antenna Check.";
@@ -992,7 +996,12 @@ static const char *dt_help_text(uint8_t view) {
                           "#THRU\nThe ports must be calibrated together once: join PORT 1 to PORT 2 with the cables you will use, and nothing between. THRU asks for it.\n"
                           "The H4 cannot tell less than about " MINUS "60 dB from nothing (less above 300 MHz).";
 #endif
-                   return "#CHARTS\nSWR, Smith and R + jX across the band. Roll the jog to move the marker or tap the chart; its readings are at the top.\nPush the jog or press CHART for the next chart. The arrows step bands.\n"
+                   return "#CHARTS\nSWR, Smith and R + jX across the band. Roll the jog to move the marker or tap the chart; its readings are at the top.\nPush the jog or press CHART for the next chart. "
+#if defined(DT_LITEVNA) && defined(DT_BAND_PICK)
+                          "BAND opens the list of bands.\n"
+#else
+                          "The arrows step bands.\n"
+#endif
                           "On the Smith chart the green circle is SWR 2:1: inside it is under 2.";
   case V_SAVED:    return "#SAVED RESULTS\nResults you saved in Antenna Check. Select one to lay its curve under a live sweep and see what your last change did.";
 #ifdef DT_CUSTOM_RANGE
@@ -1000,7 +1009,12 @@ static const char *dt_help_text(uint8_t view) {
                           "Antenna Check, the charts and Tune Mode then work on it, and the sweep shows exactly what you typed.\n"
                           "#CALIBRATION\nIt uses a calibration that covers the whole range. If none does, Calibrate opens, with This band only for just this range.\n"
                           "Or calibrate Everything once: any range from 1.5 to 1000 MHz then opens without that, with rough readings.\n"
-                          "One range is kept, also when the unit is off. In Antenna Check the arrows step to the amateur band above or below it.";
+                          "One range is kept, also when the unit is off. "
+#ifdef DT_LITEVNA
+                          "In Antenna Check, BAND opens the lists, and Custom range is in them.";
+#else
+                          "In Antenna Check the arrows step to the amateur band above or below it.";
+#endif
 #endif
   case V_SETTINGS: return "#SETTINGS\nReference 75 " OHM " is for TV coax and 75 " OHM " antennas: SWR and the Smith chart are worked out against 75 " OHM ". Calibrate with your normal 50 " OHM " LOAD as usual.\n"
                           "#ITU REGION\nPicks the IARU band plan for Antenna Check MODE targets and for band edges that differ by region (40m, 80m, 160m, 2m, 70cm). Region 2 is the Americas default.\n"
@@ -1046,8 +1060,53 @@ static void __attribute__((noinline)) dt_res_find(int k) {
 #else
 #define DT_SCANNING_NOTE "Scanning, one band at a time..."
 #endif
+#ifdef DT_LITEVNA
+// The UP and DOWN soft keys are not drawn where the jog and a tap already do all they did: on the lists
+// (a tap on a row picks it and goes on, as SELECT does) and on Antenna Check and the charts (BAND picks
+// another band). The handlers in dt_key() keep their old key numbers: dt_kmap[] turns the number of a key
+// that is drawn into the one it had before. Loss / Gain and Choke Check keep the arrows: no BAND key there,
+// and a tap on a Choke row opens Loss / Gain instead of picking it for MEASURE.
+static uint8_t dt_kmap[5], dt_kmap_on;
+static bool dt_nav_key(const char *s) {
+  return s && (s[0] == DT_KEY_UP[0] || s[0] == DT_KEY_DOWN[0] || !strcmp(s, "UP") || !strcmp(s, "DOWN"));
+}
+static void dt_drop_nav(void) {
+  bool drop = false;
+  if (U.conn) return;
+  switch (U.view) {
+  case V_MENU: case V_ADV: case V_GROUPS: case V_BANDS: case V_CAL_SETUP: case V_SETTINGS: case V_CUSTOM: case V_NAME:
+#ifdef DT_BAND_RC_FIRST
+  case V_CHAN:
+#endif
+    drop = true; break;
+  case V_CHECK:
+    drop = true; break;
+  case V_CHART:
+#ifdef DT_S21
+    drop = U.chart != DT_CHART_LOSS && M.keys[4] && !strcmp(M.keys[4], "BAND");
+#else
+    drop = false;
+#endif
+    break;
+  default: break;
+  }
+  if (!drop) return;
+  int n = 0;
+  const char *k[5] = {0};
+  for (int i = 0; i < 5; i++) {
+    if (!M.keys[i] || dt_nav_key(M.keys[i])) continue;
+    k[n] = M.keys[i]; dt_kmap[n] = (uint8_t)i; n++;
+  }
+  for (int i = 0; i < 5; i++) M.keys[i] = k[i];
+  dt_kmap_on = 1;
+}
+#endif
+
 static void dt_build_model(void) {
   memset(&M, 0, sizeof M);
+#ifdef DT_LITEVNA
+  dt_kmap_on = 0;
+#endif
   M.theme = DT_THEME_IDX;
   M.battery = dt_battery_pct();
   M.cal = -1;
@@ -1328,7 +1387,7 @@ static void dt_build_model(void) {
     M.n_items = DT_CAL_PRESETS;
     if (dt_band >= 0) { M.items[DT_CAL_PRESETS].label = "This band only"; M.items[DT_CAL_PRESETS].value = dt_bands[dt_band].name; M.n_items = DT_CAL_PRESETS + 1; }
 #ifdef DT_LITEVNA
-    M.note = "Pick the range with UP and DOWN, then press START. You need the OPEN, SHORT and LOAD from the kit. About a minute.";
+    M.note = "Tap a range, or roll the jog to it and press START. You need the OPEN, SHORT and LOAD from the kit. About a minute.";
 #else
     M.note = "You need the OPEN, SHORT and LOAD from the kit. Takes about a minute, and every band in the range is then ready to measure.";
 #endif
@@ -1350,7 +1409,7 @@ static void dt_build_model(void) {
 #ifdef DT_LITEVNA
     if (U.sel < DT_CAL_WIDE) {                     // the way to pick, and which bands the marked range holds (from the band table)
       static char cn[200];
-      char *p = dt_cat(cn, "Pick a range with UP and DOWN, then press START. It covers: ");
+      char *p = dt_cat(cn, "Tap a range, or roll the jog to it and press START. It covers: ");
       int first = 1, more = 0;
       for (int b = 0; b < DT_BAND_COUNT; b++) {
         if (dt_band_lo(b) < dt_cal_ranges[U.sel].lo || dt_band_hi(b) > dt_cal_ranges[U.sel].hi) continue;
@@ -1987,6 +2046,9 @@ static void dt_build_model(void) {
     break;
 #endif
   }
+#ifdef DT_LITEVNA
+  dt_drop_nav();
+#endif
 }
 
 //------------------------------------------------------------------------------
@@ -4362,6 +4424,9 @@ static void dt_move(int dir) {
 
 // Soft key k pressed on the current view
 static void dt_key(int k) {
+#ifdef DT_LITEVNA
+  if (dt_kmap_on && k >= 0 && k < 5) k = dt_kmap[k];   // keys that are not drawn any more: the numbers keep their old meaning
+#endif
 #if defined(DT_LITEVNA) && defined(DT_S21)
   if (U.conn) { uint8_t c = U.conn; if (k == 0) dt_back(); else { U.conn = 0; U.dirty = true; if (c == 3) dt_part_go(); } return; }   // BACK, START
 #endif
