@@ -1790,8 +1790,74 @@ int dt_chart_hit(const dt_model_t *m, int x, int y) {
   return best;
 }
 
+
+#ifdef DT_LITEVNA
+static void chart_frame_plain(void) { dt_frame(DT_CHART_PX, DT_CHART_PY, DT_CHART_PW, DT_CHART_PH, 1, T->border); }
+// Cable Fault: the echoes of a cable against distance, from the S11 sweep of a whole calibrated range
+static void fault_dist(char *b, float m_, bool feet) {           // "12.4 m" or "40.7 ft"
+  float v = feet ? m_ * 3.28084f : m_;
+  char *p = dt_fmt_fixed(b, v, v < 100 ? 1 : 0);
+  cat(p, feet ? " ft" : " m");
+}
+static void build_fault(const dt_model_t *m) {
+  char b1[40], b2[40], *p;
+  int y = DT_STATUS_H, h = 90;
+  highlight(y, h, T->accent);
+  dt_text(18, y + 6, &dt_font_small, T->muted, DT_LEFT, "ECHO AT");
+  if (m->flt_nocal) {
+    dt_text(18, y + 30, &dt_font_bodyb, T->warn, DT_LEFT, "NEEDS A CALIBRATION");
+    dt_text(18, y + 52, &dt_font_body, T->para, DT_LEFT, "Calibrate VHF / UHF (or HF) first.");
+    soft_keys(m);
+    return;
+  }
+  bool ok = m->chart_n >= 2;
+  if (ok) {
+    fault_dist(b1, m->flt_dmax * m->mk / (float)(m->chart_n - 1), m->flt_feet);
+    dt_text(18, y + 22, &dt_font_title, T->strong, DT_LEFT, dt_strdup(b1));
+    dt_text(DT_W - 14, y + 6, &dt_font_small, T->muted, DT_RIGHT, "BELOW FULL");
+    p = b2; if (m->ca[m->mk] > -59.5f) { *p++ = MINUS[0]; p = dt_fmt_fixed(p, -m->ca[m->mk], 0); } else p = cat(p, "<60");
+    cat(p, " dB");
+    dt_text(DT_W - 14, y + 22, &dt_font_title, m->ca[m->mk] > -20.0f ? T->warn : T->text, DT_RIGHT, dt_strdup(b2));
+    if (m->flt_peaks) {
+      p = cat(b1, "Strongest "); fault_dist(p, m->flt_d1, m->flt_feet); p = b1 + strlen(b1);
+      p = cat(p, "  "); *p++ = MINUS[0]; p = dt_fmt_fixed(p, -m->flt_db1, 0); cat(p, " dB");
+      dt_text(18, y + 62, &dt_font_body, T->text, DT_LEFT, dt_strdup(b1));
+    } else dt_text(18, y + 62, &dt_font_body, T->good, DT_LEFT, "No echo found: a clean line");
+  } else
+    dt_text(18, y + 30, &dt_font_body, T->para, DT_LEFT, "Sweeping...");
+  // The chart: 0 dB at the top, 60 dB down
+  chart_frame_plain();
+  char b[16];
+  for (int g = 10; g < 60; g += 10) {
+    int gy = DT_CHART_PY + g * (DT_CHART_PH - 1) / 60;
+    dt_hline(DT_CHART_PX, gy, DT_CHART_PW, 1, T->rule);
+    char *q = b; *q++ = MINUS[0]; q = dt_fmt_uint(q, (uint32_t)g);
+    dt_text(DT_CHART_PX + 4, gy + 2, &dt_font_small, T->muted, DT_LEFT, dt_strdup(b));
+  }
+  if (ok) {
+    for (int i = 0; i < m->chart_n; i++) {
+      float v = m->ca[i];
+      if (!(v > -60.0f)) v = -60.0f;
+      if (v > 0) v = 0;
+      dt_pts[2 * i] = chart_x(m, i); dt_pts[2 * i + 1] = DT_CHART_PY + (int)(-v * (DT_CHART_PH - 1) / 60.0f);
+    }
+    dt_polyline(dt_pts, m->chart_n, 2, T->trace_color);
+    dt_vline(chart_x(m, m->mk), DT_CHART_PY, DT_CHART_PH, 1, T->strong);
+  }
+  dt_text(DT_CHART_PX, DT_CHART_PY + DT_CHART_PH + 4, &dt_font_small, T->muted, DT_LEFT, "0");
+  fault_dist(b, m->flt_dmax, m->flt_feet);
+  dt_text(DT_CHART_PX + DT_CHART_PW, DT_CHART_PY + DT_CHART_PH + 4, &dt_font_small, T->muted, DT_RIGHT, dt_strdup(b));
+  p = cat(b1, "can tell apart "); fault_dist(p, m->flt_res, m->flt_feet);
+  dt_text(DT_W / 2, DT_CHART_PY + DT_CHART_PH + 4, &dt_font_small, T->muted, DT_CENTER, dt_strdup(b1));
+  if (m->note) dt_text(DT_W / 2, DT_KEYS_Y - 16, &dt_font_small, T->muted, DT_CENTER, m->note);
+  soft_keys(m);
+}
+#endif
 static void build_chart(const dt_model_t *m) {
   char b1[32], b2[32];
+#ifdef DT_LITEVNA
+  if (m->chart == DT_CHART_FAULT) { build_fault(m); return; }
+#endif
   // Marker readout
 #if DT_SMALL
   // 2.8": the card ends where the chart starts (it ran 16 px into it)

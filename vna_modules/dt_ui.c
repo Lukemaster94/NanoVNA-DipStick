@@ -109,7 +109,7 @@ static const struct { const char *name; freq_t f; } dt_loss_tbl[] = {
 enum { M_CHECK, M_MULTI, M_TUNE, M_SWR, M_CABLE, M_SAVED, M_CAL, M_ADV, M_SETTINGS, M_COUNT };
 #ifdef DT_S21
 #ifdef DT_LITEVNA
-enum { A_SMITH, A_RX, A_COAXT, A_PART, A_LOSS, A_FILTER, A_CHOKE, A_COUNT };   // the last three measure through PORT 2
+enum { A_SMITH, A_RX, A_COAXT, A_PART, A_FAULT, A_LOSS, A_FILTER, A_CHOKE, A_COUNT };   // the last three measure through PORT 2
 #else
 enum { A_SMITH, A_RX, A_COAXT, A_LOSS, A_FILTER, A_CHOKE, A_COUNT };   // the last three measure through PORT 2
 #endif
@@ -328,6 +328,7 @@ static struct {
 #endif
   uint8_t band_save;                   // band changed with the arrows, not saved yet
   uint8_t chart, mk, mk_set;           // chart type, marker sample, marker placed by the user
+  uint8_t fault_zoom, fault_nocal;     // Cable Fault: the chart shows a quarter of the distance; no calibration to measure with
   uint8_t mkb, mkb_on;                 // LiteVNA 64: the second marker B (SWR, Smith, R + jX charts): its sample, and whether it is set
   uint8_t chart_adv;                   // the chart was opened from Advanced: back returns there, not to the main menu
   uint8_t help_from, help_sel;         // the screen a help page was opened from
@@ -525,6 +526,16 @@ static void dt_go(uint8_t view, uint8_t sel) {
   // puts the band back as Antenna Check has it
   if (U.view == V_CHART && U.chart == DT_CHART_LOSS && view != V_CHART && view != V_HELP && dt_band >= 0) {
     dt_select_band(dt_band);
+    U.have = false;
+  }
+#endif
+#ifdef DT_LITEVNA
+  // Cable Fault sweeps a whole range with its own calibration: leaving it puts the band back, and the port extension too
+  if (U.view == V_CHART && U.chart == DT_CHART_FAULT && view != V_CHART && view != V_HELP) {
+#ifdef DT_PORT_EXT
+    dt_ext_hold = false;
+#endif
+    if (dt_band >= 0) dt_select_band(dt_band);
     U.have = false;
   }
 #endif
@@ -925,6 +936,7 @@ static const char *const dt_adv_notes[] = {
   "A cable's impedance (Z0) from open and shorted readings, and its VF if you know the length.",
 #ifdef DT_LITEVNA
   "What a coil or a capacitor on PORT 1 is worth, in nH to mH or pF to uF, with its Q and self-resonance.",
+  "Where a cable is open, shorted, kinked or badly joined: echoes against distance, from the length of a few metres up to a hundred. The cable's far end shows too.",
 #endif
 #ifdef DT_S21
   "Loss or gain through whatever joins PORT 1 to PORT 2, across the band or wide. Needs the THRU step.",
@@ -1004,6 +1016,11 @@ static const char *dt_help_text(uint8_t view) {
                           "Select a band to see its curve in Loss / Gain.";
 #endif
   case V_CHART:
+#ifdef DT_LITEVNA
+    if (U.chart == DT_CHART_FAULT)
+      return "#CABLE FAULT\nEchoes of a cable against distance. Connect the cable to PORT 1 and leave its far end open or shorted: that end is the strongest echo, near 0 dB. Anything before it is a fault, a join or a change of cable. The distance uses the velocity factor of the cable set in Cable Check.\n"
+             "Roll the jog to move the marker. ZOOM shows a quarter of the distance, finer. HOLD freezes the sweep. Short cables of a few metres blur: the chart can tell apart only what its width says.";
+#endif
 #ifdef DT_S21
     if (U.chart == DT_CHART_LOSS)
                    return "#LOSS / GAIN\nWhat gets from PORT 1 to PORT 2, in dB: 0 is everything, " MINUS "20 is a hundredth of the power. Above 0 is gain. For filters, attenuators, cable loss and chokes.\n"
@@ -1185,6 +1202,73 @@ static bool dt_match_text(char *out, float f, float r, float x, float z0) {
   return true;
 }
 #endif
+
+#ifdef DT_LITEVNA
+// Cable Fault: S11 of a whole calibrated range, turned into echoes against distance. For each distance a reflection
+// there would turn the reading by e^(-j 2 pi f 2 d / v), so the readings are turned back by that, windowed (Hann) and
+// added: an echo at that distance adds up, the others do not. The phase is kept in whole turns of 2^32 and the turn
+// per step is worked out in integers, as the port extension does: at 400 MHz and 50 m a float phase has no digits left.
+static void dt_sincos32(uint32_t ph, float *s, float *c) {             // ph: turns x 2^32; a short series on the nearest quarter turn, as dt_ext_rotate
+  float u = (float)ph * (4.0f / 4294967296.0f);                          // quarter turns, 0 up to 4
+  int q = (int)(u + 0.5f);
+  float r = (u - (float)q) * 1.57079633f, r2 = r * r;
+  float sn = r * (1.0f + r2 * (-1.0f / 6 + r2 * (1.0f / 120 + r2 * (-1.0f / 5040))));
+  float cs = 1.0f + r2 * (-0.5f + r2 * (1.0f / 24 + r2 * (-1.0f / 720)));
+  switch (q & 3) { case 0: *s = sn; *c = cs; break; case 1: *s = cs; *c = -sn; break; case 2: *s = -sn; *c = -cs; break; default: *s = -cs; *c = sn; break; }
+}
+static float dt_fault_vf(void) {
+  int ci = DT_COAX_IDX;
+  if (ci < 0 || ci >= DT_COAX_COUNT) ci = 0;
+  return dt_vf_on() ? dt_vf_hh() / 100.0f : dt_coax[ci].vf;
+}
+// db[0..n-1]: echo level in dB (0 = everything comes back) at n distances from 0 to dmax metres. False if the sweep is no use.
+static bool dt_fault_calc(float *db, int n, float dmax, float vf) {
+  int N = sweep_points;
+  if (N < 8 || frequency1 <= frequency0) return false;
+  uint64_t span = frequency1 - frequency0;
+  float W = 0;
+  uint32_t th = (uint32_t)(4294967296.0 / (double)(N - 1) + 0.5);       // the window's own phase step
+  { uint32_t ph = 0; for (int k = 0; k < N; k++, ph += th) { float s, c; dt_sincos32(ph, &s, &c); W += 0.5f - 0.5f * c; } }
+  for (int j = 0; j < n; j++) {
+    float d = dmax * (float)j / (float)(n - 1);
+    uint64_t ps = (uint64_t)(d / (vf * DT_C_MPS) * 1e12f + 0.5f);       // one way, in ps
+    uint64_t t0 = ((uint64_t)frequency0 * 2u * ps) % 1000000000000ULL;   // turns x 1e12 at the first point, and per step
+    uint64_t ts = (span * 2u * ps / (uint64_t)(N - 1)) % 1000000000000ULL;
+    uint32_t ph = (uint32_t)((double)t0 * (4294967296.0 / 1e12) + 0.5), st = (uint32_t)((double)ts * (4294967296.0 / 1e12) + 0.5);
+    uint32_t wp = 0;
+    float re = 0, im = 0;
+    for (int k = 0; k < N; k++, ph += st, wp += th) {
+      float s, c, ws, wc;
+      dt_sincos32(ph, &s, &c); dt_sincos32(wp, &ws, &wc);
+      float w = 0.5f - 0.5f * wc;
+      const float *v = measured[0][k];
+      re += w * (v[0] * c - v[1] * s); im += w * (v[1] * c + v[0] * s);
+    }
+    float m2 = (re * re + im * im) / (W * W);
+    db[j] = m2 > 1e-6f ? vna_log10f_x_10(m2) : -60.0f;
+  }
+  return true;
+}
+// The calibration this measures with: VHF / UHF (the finest), else HF. -1 if there is none
+static int dt_fault_slot(void) {
+  int s = dt_cal_slot_for(50000000, 200000000);
+  return s >= 0 ? s : dt_cal_slot_for(3000000, 28000000);
+}
+static void dt_fault_open(void) {
+  int s = dt_fault_slot();
+  U.chart = DT_CHART_FAULT; U.chart_adv = 1; U.mk_set = 0; U.mkb_on = 0; U.fault_zoom = 0; U.fault_nocal = s < 0;
+  dt_go(V_CHART, 0);
+  U.have = false;
+  if (s < 0) return;
+#ifdef DT_PORT_EXT
+  dt_ext_hold = true;                              // the cable itself, as Cable Check sees it, not minus a port extension
+#endif
+  load_properties(s);
+  set_sweep_points(SWEEP_POINTS_MAX);
+  set_sweep_frequency(ST_START, cal_frequency0);
+  set_sweep_frequency(ST_STOP, cal_frequency1);
+}
+#endif
 static void dt_build_model(void) {
   memset(&M, 0, sizeof M);
 #ifdef DT_LITEVNA
@@ -1203,7 +1287,11 @@ static void dt_build_model(void) {
   { static char et[16];                            // on every screen that shows S11, so no one reads shifted values unawares
     uint32_t ps = dt_ext_get();
     bool s11 = U.view != V_CAL_SETUP && U.view != V_CAL_STEP && U.view != V_CAL_DONE && U.view != V_CABLE && U.view != V_CABLE_TBL &&
-               U.view != V_COAXT && U.view != V_FILTER && U.view != V_CHOKE && !(U.view == V_CHART && U.chart == DT_CHART_LOSS);
+               U.view != V_COAXT && U.view != V_FILTER && U.view != V_CHOKE && !(U.view == V_CHART && (U.chart == DT_CHART_LOSS
+#ifdef DT_LITEVNA
+                                                                                                  || U.chart == DT_CHART_FAULT
+#endif
+                                                                                                  ));
     if (ps && s11) { char *p = dt_cat(et, "EXT "); p = dt_fmt_fixed(p, ps / 1000.0f, 1); dt_cat(p, " ns"); M.ext_txt = et; } }
 #endif
 #if defined(DT_LITEVNA) && defined(DT_S21)
@@ -1277,8 +1365,9 @@ static void dt_build_model(void) {
   case V_ADV: {
 #ifdef DT_S21
 #ifdef DT_LITEVNA
-    static const char *const labels[A_COUNT] = {"Smith Chart", "R + jX Chart", "Coax Test", "Coil / Capacitor", "Loss / Gain", "Filter Check", "Choke Check"};
+    static const char *const labels[A_COUNT] = {"Smith Chart", "R + jX Chart", "Coax Test", "Coil / Capacitor", "Cable Fault", "Loss / Gain", "Filter Check", "Choke Check"};
     M.items[A_PART].value = "PORT 1";
+    M.items[A_FAULT].value = "PORT 1";
 #else
     static const char *const labels[A_COUNT] = {"Smith Chart", "R + jX Chart", "Coax Test", "Loss / Gain", "Filter Check", "Choke Check"};
 #endif
@@ -1778,7 +1867,7 @@ static void dt_build_model(void) {
   case V_CHART: {
     static const char *const titles[DT_CHART_COUNT] = {"SWR CHART", "SMITH CHART", "R + jX CHART"};
 #ifdef DT_S21
-    M.screen = DT_SCR_CHART; M.title = U.chart < DT_CHART_COUNT ? titles[U.chart] : "LOSS / GAIN";
+    M.screen = DT_SCR_CHART; M.title = U.chart < DT_CHART_COUNT ? titles[U.chart] : U.chart == DT_CHART_FAULT ? "CABLE FAULT" : "LOSS / GAIN";
 #else
     M.screen = DT_SCR_CHART; M.title = titles[U.chart];
 #endif
@@ -1787,6 +1876,38 @@ static void dt_build_model(void) {
     M.cal = dt_cal_state();
     M.f0 = frequency0; M.f1 = frequency1;
     if (dt_band >= 0) { M.band_lo = dt_band_lo(dt_band); M.band_hi = dt_band_hi(dt_band); }
+#ifdef DT_LITEVNA
+    if (U.chart == DT_CHART_FAULT) {               // echoes against distance
+      M.title = "CABLE FAULT"; M.band = NULL; M.band_lo = M.band_hi = 0;
+      M.flt_nocal = U.fault_nocal; M.flt_feet = !(DT_CFG_FLAGS & DT_FLAG_METRES); M.flt_zoom = U.fault_zoom;
+      dt_set_keys("BACK", dt_hold ? "RESUME" : "HOLD", U.fault_zoom ? "FULL" : "ZOOM", NULL);
+      if (U.fault_nocal) { M.cal = -1; break; }
+      if (U.have && sweep_points >= 8) {
+        float vf = dt_fault_vf(), step = (float)(frequency1 - frequency0) / (float)(sweep_points - 1);
+        float unamb = vf * DT_C_MPS / (2.0f * step);       // beyond this the readings repeat
+        float full = unamb < 150.0f ? unamb : 150.0f;
+        M.flt_dmax = U.fault_zoom ? full / 4 : full;
+        M.flt_res = vf * DT_C_MPS / (2.0f * (float)(frequency1 - frequency0)) * 2.0f;   // x2: the window widens each echo
+        int n = DT_CHART_MAX;
+        if (dt_fault_calc(M.ca, n, M.flt_dmax, vf)) {
+          M.chart_n = n;
+          if (U.mk >= n) U.mk = n - 1;
+          M.mk = U.mk;
+          int b1 = -1, b2 = -1;                         // the two strongest echoes: local peaks, not in the first few steps
+          for (int i = 3; i < n - 1; i++) {
+            if (M.ca[i] < -45.0f || M.ca[i] < M.ca[i - 1] || M.ca[i] < M.ca[i + 1]) continue;
+            if (b1 < 0 || M.ca[i] > M.ca[b1]) { if (b1 >= 0 && i - b1 > 4) b2 = b1; b1 = i; }
+            else if ((i - b1 > 4 || b1 - i > 4) && (b2 < 0 || M.ca[i] > M.ca[b2])) b2 = i;
+          }
+          if (b1 >= 0 && !U.mk_set) { U.mk = (uint8_t)b1; M.mk = U.mk; }   // until moved, the marker sits on the strongest echo
+          if (b1 >= 0) { M.flt_peaks = 1 + (b2 >= 0); M.flt_d1 = M.flt_dmax * b1 / (float)(n - 1); M.flt_db1 = M.ca[b1];
+                         if (b2 >= 0) { M.flt_d2 = M.flt_dmax * b2 / (float)(n - 1); M.flt_db2 = M.ca[b2]; } }
+        }
+      }
+      M.note = "Jog moves the marker. An open or shorted end reads near 0 dB.";
+      break;
+    }
+#endif
 #ifdef DT_S21
     if (U.chart == DT_CHART_LOSS) {                // what gets from PORT 1 to PORT 2, in dB
       M.s21_need = U.s21_need;
@@ -3608,6 +3729,9 @@ static void dt_back(void) {
 #ifdef DT_S21
       if (U.chart == DT_CHART_LOSS) { dt_go(V_ADV, A_LOSS); break; }
 #endif
+#ifdef DT_LITEVNA
+      if (U.chart == DT_CHART_FAULT) { dt_go(V_ADV, A_FAULT); break; }
+#endif
       if (U.chart_adv) dt_go(V_ADV, U.chart == DT_CHART_RX ? A_RX : A_SMITH);
       else             dt_go(V_MENU, M_SWR);
       break;
@@ -4408,6 +4532,7 @@ static void dt_select(void) {
   case V_ADV:
 #ifdef DT_LITEVNA
     if (U.sel == A_PART) { dt_part_open(); break; }
+    if (U.sel == A_FAULT) { dt_fault_open(); break; }
 #endif
     if (U.sel == A_COAXT) { U.cx_step = 0; U.cx_err = 0; if (!U.cx_lstep) U.cx_lstep = 1; dt_go(V_COAXT, 0); }
     else if (U.sel < A_COAXT) { U.chart_adv = 1; dt_chart_open(DT_CHART_SMITH + U.sel - A_SMITH); }
@@ -4553,6 +4678,9 @@ static void dt_select(void) {
 #endif
       break;
     }
+#endif
+#ifdef DT_LITEVNA
+    if (U.chart == DT_CHART_FAULT) { U.fault_zoom ^= 1; U.mk_set = 0; U.dirty = true; break; }   // jog push: zoom in or out
 #endif
     U.chart = (U.chart + 1) % DT_CHART_COUNT; U.dirty = true; break;          // jog push: next chart
   case V_CABLE:
@@ -4836,6 +4964,14 @@ static void dt_key(int k) {
 #endif
       else if (k == 3) dt_s21_open(V_FILTER);
       else { U.s21_wide ^= 1; U.mk_set = 0; dt_s21_setup(); }
+      break;
+    }
+#endif
+#ifdef DT_LITEVNA
+    if (U.chart == DT_CHART_FAULT) {               // BACK, HOLD, ZOOM
+      if (k == 0) dt_back();
+      if (k == 1) dt_hold_toggle();
+      if (k == 2) { U.fault_zoom ^= 1; U.mk_set = 0; U.dirty = true; }
       break;
     }
 #endif

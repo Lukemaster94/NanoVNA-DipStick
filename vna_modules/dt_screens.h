@@ -66,7 +66,8 @@ enum {
 };
 
 enum { DT_CHART_SWR = 0, DT_CHART_SMITH, DT_CHART_RX, DT_CHART_COUNT,
-       DT_CHART_LOSS = DT_CHART_COUNT };   // Loss / Gain through PORT 2: not one of the charts the CHART key steps through
+       DT_CHART_LOSS = DT_CHART_COUNT,
+       DT_CHART_FAULT };                   // LiteVNA 64: Cable Fault, a chart of echo against distance   // Loss / Gain through PORT 2: not one of the charts the CHART key steps through
 
 // Analyzer result flags (same meaning as in dt_analyzer.c)
 #define DTM_DIP_BELOW  0x01
@@ -168,6 +169,9 @@ typedef struct {
   // charts (also use f0, f1, band_lo, band_hi; marker values in swr, r, x)
   uint8_t chart, chart_n, mk;  // chart type, samples, marker sample
 #ifdef DT_LITEVNA
+  // Cable Fault (a chart of echo level against distance, ca[] in dB)
+  float flt_dmax, flt_res, flt_d1, flt_db1, flt_d2, flt_db2;   // metres: the far end of the chart, what it can tell apart, the two strongest echoes
+  uint8_t flt_feet, flt_zoom, flt_peaks, flt_nocal;
   uint8_t mkb_on, mkb;         // the second marker B: set, and its sample
   dt_hz_t mkb_f; float mkb_swr;
 #endif
