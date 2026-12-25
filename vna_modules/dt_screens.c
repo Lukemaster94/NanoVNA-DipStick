@@ -633,19 +633,6 @@ static int graph_y(float swr) {
   return G_Y + G_H - (int)((swr - 1.0f) * G_H / 3.0f);
 }
 
-#ifdef DT_LITEVNA
-// The HOLD button: drawn where a tap holds the sweep (Antenna Check under the graph, the charts' marker card).
-// It stands out while the sweep runs, and turns into a filled RESUME while held.
-static void hold_button(int cx, int y, int w, int h, bool held) {
-  if (held) {
-    dt_rect(cx - w / 2, y, w, h, T->warn);
-    dt_text(cx, y + (h - dt_font_small.height) / 2, &dt_font_small, T->bg, DT_CENTER, "RESUME");
-  } else {
-    dt_frame(cx - w / 2, y, w, h, 2, T->accent);
-    dt_text(cx, y + (h - dt_font_small.height) / 2, &dt_font_small, T->accent_text, DT_CENTER, "HOLD");
-  }
-}
-#endif
 
 #ifdef DT_LITEVNA
 static void marker_line(const dt_model_t *m, int x, int y, int h, int t, dt_color_t c, int lx, int ly);
@@ -671,12 +658,7 @@ static void build_check(const dt_model_t *m) {
     else if (ts <= 1.5f)       { tag = "GOOD"; tc = T->good; }
     else if (ts <= 2.0f)       { tag = "OK";   tc = T->text; }
     else                       { tag = "HIGH"; tc = T->warn; }
-#ifdef DT_LITEVNA
-    hold_button(DT_W - 14 - 55, y + 4, 110, 30, m->hold);   // the HOLD button: big, top right of the SWR card
-    dt_text(DT_W - 14, y + 36, &dt_font_big, tc, DT_RIGHT, tag);
-#else
     dt_text(DT_W - 14, y + 26, &dt_font_big, tc, DT_RIGHT, tag);
-#endif
 #ifdef DT_LITEVNA
     if (m->ref_curve && m->ref_t_swr > 0 && !DT_ROUGH(m)) {          // COMPARE: the saved result's SWR here, and which is better
       const char *vd = m->ref_cmp > 0 ? "BETTER" : m->ref_cmp < 0 ? "WORSE" : "ABOUT THE SAME";
@@ -1783,9 +1765,6 @@ static void build_chart(const dt_model_t *m) {
     if (m->s21_need) { s21_need(m, y + 12); soft_keys(m); return; }
 #endif
     dt_text(18, y + 6, &dt_font_small, T->muted, DT_LEFT, "MARKER");
-#ifdef DT_LITEVNA
-    if (ok) hold_button(DT_W / 2, y + 2, 92, 20, m->hold);
-#endif
     if (ok) {
 #ifdef DT_FREQ64
       char *p = fmt_mark(b1, m->mk_f);
@@ -1812,9 +1791,6 @@ static void build_chart(const dt_model_t *m) {
   }
 #endif
   dt_text(18, y + 6, &dt_font_small, T->muted, DT_LEFT, "MARKER");
-#ifdef DT_LITEVNA
-  if (ok) hold_button(DT_W / 2, y + 2, 92, 20, m->hold);
-#endif
   if (ok) {
 #ifdef DT_FREQ64
     char *p = fmt_mark(b1, m->mk_f);
