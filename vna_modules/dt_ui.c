@@ -1006,7 +1006,7 @@ static const char *dt_help_text(uint8_t view) {
     if (U.chart == DT_CHART_LOSS)
                    return "#LOSS / GAIN\nWhat gets from PORT 1 to PORT 2, in dB: 0 is everything, " MINUS "20 is a hundredth of the power. Above 0 is gain. For filters, attenuators, cable loss and chokes.\n"
 #ifdef DT_LITEVNA
-                          "Roll the jog to move the marker or tap the chart. WIDE shows a third to three times the band's frequency, BAND the band itself. The arrows step to the next band, or push the jog to pick one. FILTER reads the curve for you.\n"
+                          "Roll the jog to move the marker or tap the chart. WIDE shows a third to three times the band's frequency, NARROW goes back to the band itself. BAND opens the list of bands, as the jog push does. FILTER reads the curve for you.\n"
 #else
                           "Roll the jog to move the marker or tap the chart. WIDE shows a third to three times the band's frequency, BAND the band itself. Push the jog for another band. FILTER reads the curve for you.\n"
 #endif
@@ -1091,7 +1091,7 @@ static void __attribute__((noinline)) dt_res_find(int k) {
 // The UP and DOWN soft keys are not drawn where the jog and a tap already do all they did: on the lists
 // (a tap on a row picks it and goes on, as SELECT does) and on Antenna Check and the charts (BAND picks
 // another band). The handlers in dt_key() keep their old key numbers: dt_kmap[] turns the number of a key
-// that is drawn into the one it had before. Loss / Gain and Choke Check keep the arrows: no BAND key there,
+// that is drawn into the one it had before. Choke Check keeps the arrows:
 // and a tap on a Choke row opens Loss / Gain instead of picking it for MEASURE.
 static uint8_t dt_kmap[5], dt_kmap_on;
 static bool dt_nav_key(const char *s) {
@@ -1110,7 +1110,11 @@ static void dt_drop_nav(void) {
     drop = true; break;
   case V_CHART:
 #ifdef DT_S21
+#ifdef DT_BAND_PICK
+    drop = U.chart == DT_CHART_LOSS || (M.keys[4] && !strcmp(M.keys[4], "BAND"));
+#else
     drop = U.chart != DT_CHART_LOSS && M.keys[4] && !strcmp(M.keys[4], "BAND");
+#endif
 #else
     drop = false;
 #endif
@@ -1720,11 +1724,19 @@ static void dt_build_model(void) {
         M.loss_pk = M.ca[best]; M.loss_pk_f = getFrequency(best * (sweep_points - 1) / (n - 1));
       }
       M.note = "Jog moves the marker. Push: pick a band";
+#if defined(DT_LITEVNA) && defined(DT_BAND_PICK)
+      dt_set_keys("BACK", DT_KEY_DOWN, "BAND", "FILTER");   // BAND = the list of bands, as everywhere; the arrows are not drawn
+#else
       dt_set_keys("BACK", DT_KEY_DOWN, DT_KEY_UP, "FILTER");
+#endif
 #ifdef DT_CUSTOM_RANGE
       if (dt_band == DT_BAND_CUSTOM) { M.note = "Jog moves the marker"; break; }   // swept as typed: no wide view
 #endif
+#if defined(DT_LITEVNA) && defined(DT_BAND_PICK)
+      M.keys[4] = U.s21_wide ? "NARROW" : "WIDE";
+#else
       M.keys[4] = U.s21_wide ? "BAND" : "WIDE";
+#endif
       break;
     }
 #endif
@@ -4621,7 +4633,12 @@ static void dt_key(int k) {
     if (U.chart == DT_CHART_LOSS) {                // BACK, down, up, FILTER, WIDE or BAND (or BACK and THRU / CAL)
       if (k == 0) dt_back();
       else if (U.s21_need) dt_s21_fix(V_CHART);
+#if defined(DT_LITEVNA) && defined(DT_BAND_PICK)
+      else if (k == 2) dt_pick_start();
+      else if (k == 1) { dt_band_step(-1); U.mk_set = 0; dt_s21_setup(); }
+#else
       else if (k == 1 || k == 2) { dt_band_step(k == 1 ? -1 : 1); U.mk_set = 0; dt_s21_setup(); }
+#endif
       else if (k == 3) dt_s21_open(V_FILTER);
       else { U.s21_wide ^= 1; U.mk_set = 0; dt_s21_setup(); }
       break;
