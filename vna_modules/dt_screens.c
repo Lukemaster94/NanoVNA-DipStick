@@ -539,6 +539,21 @@ static int graph_y(float swr) {
   return G_Y + G_H - (int)((swr - 1.0f) * G_H / 3.0f);
 }
 
+#ifdef DT_LITEVNA
+// The HOLD button: drawn where a tap holds the sweep (Antenna Check under the graph, the charts' marker card).
+// It stands out while the sweep runs, and turns into a filled RESUME while held.
+static void hold_button(int cx, int y, int h, bool held) {
+  const int w = 70;
+  if (held) {
+    dt_rect(cx - w / 2, y, w, h, T->warn);
+    dt_text(cx, y + (h - dt_font_small.height) / 2, &dt_font_small, T->bg, DT_CENTER, "RESUME");
+  } else {
+    dt_frame(cx - w / 2, y, w, h, 1, T->accent);
+    dt_text(cx, y + (h - dt_font_small.height) / 2, &dt_font_small, T->accent_text, DT_CENTER, "HOLD");
+  }
+}
+#endif
+
 static void build_check(const dt_model_t *m) {
   char b1[32], b2[32];
   // Hero row: big SWR
@@ -717,7 +732,6 @@ static void build_check(const dt_model_t *m) {
   dt_vdash(graph_x(m, m->target), G_Y, G_H, 1, 2, 3, T->accent);
   dt_text(G_X + 4, graph_y(2.0f) - 13, &dt_font_small, T->two_line, DT_LEFT, "2:1");
 #ifdef DT_LITEVNA
-  if (ok) dt_text(G_X + G_W - 4, G_Y + 3, &dt_font_small, m->hold ? T->warn : T->muted, DT_RIGHT, m->hold ? "HELD: tap to go on" : "tap to hold");
 #endif
   if (m->ref_curve && m->ref_n >= 2) {             // saved result, thin and muted under the live curve
     int16_t *pts = dt_pts;
@@ -754,7 +768,12 @@ static void build_check(const dt_model_t *m) {
 #endif
   dt_text(G_X, G_Y + G_H + 4, &dt_font_small, T->muted, DT_LEFT, dt_strdup(b1));
 #ifdef DT_FREQ64
+#ifdef DT_LITEVNA
+  dt_text(G_X + dt_text_width(&dt_font_small, b1) + 8, G_Y + G_H + 4, &dt_font_small, T->muted, DT_LEFT, ghz ? "GHz" : "MHz");   // the unit beside the start, the middle is the HOLD button
+  if (ok) hold_button(DT_W / 2, G_Y + G_H + 1, 15, m->hold);
+#else
   dt_text(DT_W / 2, G_Y + G_H + 4, &dt_font_small, T->muted, DT_CENTER, ghz ? "GHz" : "MHz");
+#endif
 #else
   dt_text(DT_W / 2, G_Y + G_H + 4, &dt_font_small, T->muted, DT_CENTER, "MHz");
 #endif
@@ -1606,7 +1625,7 @@ static void build_chart(const dt_model_t *m) {
     if (m->s21_need) { s21_need(m, y + 12); soft_keys(m); return; }
     dt_text(18, y + 6, &dt_font_small, T->muted, DT_LEFT, "MARKER");
 #ifdef DT_LITEVNA
-    if (ok) dt_text(DT_W / 2, y + 6, &dt_font_small, m->hold ? T->warn : T->muted, DT_CENTER, m->hold ? "HELD: tap to go on" : "tap here to hold");
+    if (ok) hold_button(DT_W / 2, y + 3, 17, m->hold);
 #endif
     if (ok) {
 #ifdef DT_FREQ64
@@ -1635,7 +1654,7 @@ static void build_chart(const dt_model_t *m) {
 #endif
   dt_text(18, y + 6, &dt_font_small, T->muted, DT_LEFT, "MARKER");
 #ifdef DT_LITEVNA
-  if (ok) dt_text(DT_W / 2, y + 6, &dt_font_small, m->hold ? T->warn : T->muted, DT_CENTER, m->hold ? "HELD: tap to go on" : "tap here to hold");
+  if (ok) hold_button(DT_W / 2, y + 3, 17, m->hold);
 #endif
   if (ok) {
 #ifdef DT_FREQ64
