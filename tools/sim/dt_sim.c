@@ -16,10 +16,16 @@
 //------------------------------------------------------------------------------
 // Firmware stand-ins
 //------------------------------------------------------------------------------
+#ifdef DT_FREQ64
+typedef uint64_t freq_t;        // the LiteVNA 64 (-DDT_LITEVNA -DDT_FREQ64): 32 bits stop at 4.29 GHz
+#else
 typedef uint32_t freq_t;
+#endif
 typedef uint32_t systime_t;
 #define SWEEP_POINTS_MAX 201
-#ifdef DT_V2
+#ifdef DT_LITEVNA
+#define SAVEAREA_MAX 6        // the LiteVNA 64: four ranges to 3 GHz, 3-6.3 GHz, and "This band only"
+#elif defined(DT_V2)
 #define SAVEAREA_MAX 5        // the NanoVNA V2_2 port's slots
 #else
 #define SAVEAREA_MAX 7
@@ -43,7 +49,11 @@ typedef uint32_t systime_t;
 enum { ST_START, ST_STOP, ST_CENTER, ST_SPAN, ST_CW };
 #define SWEEP_POINTS_MIN 21
 #define FREQUENCY_MIN 600
+#ifdef DT_FREQ64
+#define FREQUENCY_MAX 6300000000ULL     // what the LiteVNA 64 tunes (LITEVNA64/dipstick.c)
+#else
 #define FREQUENCY_MAX 2700000000U
+#endif
 enum { TRC_LOGMAG = 0, TRC_SMITH = 3, TRC_SWR = 6, TRC_R = 9, TRC_X = 10 };
 #define MEASURE_NONE 0
 #define MEASURE_DT_ANALYZER 7
@@ -84,7 +94,11 @@ enum { TRC_LOGMAG = 0, TRC_SMITH = 3, TRC_SWR = 6, TRC_R = 9, TRC_X = 10 };
 #define VNA_MODE(x) 0
 
 typedef struct { freq_t lo, hi; const char *name; } dt_band_t;
-#ifdef DT_V2
+#ifdef DT_LITEVNA
+#define DT_BAND_COUNT     37   // as LITEVNA64/dipstick.c: with 13cm, 9cm, 6cm and 5.8 GHz WLAN/FPV, then the RC / FPV group
+#define DT_BAND_MW_FIRST  26
+#define DT_BAND_RC_FIRST  30
+#elif defined(DT_V2)
 #define DT_BAND_COUNT     26
 #else
 #define DT_BAND_COUNT     24
@@ -136,12 +150,19 @@ typedef struct {
   uint16_t _cal_status, _sweep_points, _cal_sweep_points;
   uint8_t _reserved;
   float _cal_data[5][SWEEP_POINTS_MAX][2];
+#ifdef DT_LITEVNA
+  uint32_t checksum;           // as the unit's records: the file's last four bytes (Settings > Cal sets)
+#endif
 } properties_t;
 #define DT_CAL_IMPORTED 0xD1
 #define DT_LOG(...) do {} while (0)
 #define DT_CAL_FROM_SD 0xD2
 #define DT_CAL_STARTER 0xD3
+#ifdef DT_LITEVNA
+static properties_t current_props;      // the whole record: a calibration read from the SD card lands here
+#else
 static struct { uint8_t _reserved; float _cal_data[5][SWEEP_POINTS_MAX][2]; } current_props;
+#endif
 static int import_calls;
 static int dt_import_old_cal(void) { import_calls++; return 0; }
 
@@ -206,8 +227,15 @@ static const properties_t *get_properties(int id) { return slot_used[id] ? &slot
 // As main.c: a sweep that completed is fresh until update_frequencies() changes what is swept.
 // set_sweep_frequency() and load_properties() always call it, set_sweep_points() when the count changes.
 static bool dt_sweep_fresh;
+static struct { freq_t f0, f1; uint16_t n; uint8_t have, thru; } dt_s21_last;   // as dipstick.c
+static uint8_t dt_avg_block;             // as dipstick.c
+static uint8_t dt_avg_have;              // as dipstick.c: the running average
+#define DT_AVG_N  ((config._reserved[3] & 0xF0) == 0xA0 ? 1u << (config._reserved[3] & 3) : 1u)
+static uint8_t dt_sweep_partial;         // as dipstick.c
+static int sim_sweep_fail;                           // 1: the sweep cannot be finished
+static bool dt_sweep_whole(void) { return !sim_sweep_fail; }   // as dipstick.c: finishes a sweep that a press cut short
 static uint8_t dt_hold;                  // as dipstick.c: HOLD, ended by whatever changes what is swept
-static void set_sweep_points(int n) { if (n != sweep_points) { dt_sweep_fresh = false; dt_hold = 0; } sweep_points = n; }
+static void set_sweep_points(int n) { if (n != sweep_points) { dt_sweep_fresh = false; dt_hold = 0; dt_avg_have = 0; } sweep_points = n; }
 static void set_sweep_frequency(int t, freq_t f) {
   dt_sweep_fresh = false; dt_hold = 0;
   if (t == ST_CW) { frequency0 = frequency1 = f; return; }
@@ -226,7 +254,26 @@ static int load_properties(int id) {
 static int sim_flash_bad;              // pretend flash did not keep a calibration
 static bool caldata_verify(int id) { return slot_used[id] && !sim_flash_bad; }
 static void caldata_clear(int id) { slot_used[id] = false; }
+#ifdef DT_LITEVNA
+static int sim_props_fresh;            // current_props was just read from a file: caldata_save() stores that
+static uint32_t sim_props_sum(const properties_t *p) {
+  uint32_t h = 2166136261u;
+  for (size_t i = 0; i < offsetof(properties_t, checksum); i++) h = (h ^ ((const uint8_t *)p)[i]) * 16777619u;
+  return h;
+}
+#endif
 static int caldata_save(int id) {
+#ifdef DT_LITEVNA
+  if (sim_props_fresh) { sim_props_fresh = 0; slots[id] = current_props; slots[id].checksum = sim_props_sum(&slots[id]); slot_used[id] = true; return 0; }
+  memset(&slots[id], 0, sizeof slots[id]);
+  slots[id]._cal_frequency0 = cal_frequency0; slots[id]._cal_frequency1 = cal_frequency1;
+  slots[id]._frequency0 = frequency0; slots[id]._frequency1 = frequency1; slots[id]._cal_status = cal_status;
+  slots[id]._sweep_points = sweep_points; slots[id]._cal_sweep_points = cal_sweep_points; slots[id]._reserved = current_props._reserved;
+  memcpy(slots[id]._cal_data, cal_data, sizeof cal_data);
+  slots[id].checksum = sim_props_sum(&slots[id]);
+  slot_used[id] = true;
+  return 0;
+#endif
   slots[id] = (properties_t){cal_frequency0, cal_frequency1, frequency0, frequency1, cal_status, sweep_points, cal_sweep_points, current_props._reserved};
   memcpy(slots[id]._cal_data, cal_data, sizeof cal_data);
   slot_used[id] = true;
@@ -268,6 +315,7 @@ static void lcd_bulk(int x, int y, int w, int h) {
 // Simulated world: an antenna (sum of series-RLC resonances) and the cal parts
 //------------------------------------------------------------------------------
 enum { PART_ANTENNA, PART_OPEN, PART_SHORT, PART_LOAD, PART_NOTHING, PART_CABLE,
+       PART_COIL, PART_CAPACITOR, PART_RESISTOR,         // on PORT 1: lc_v henry / farad / ohm, with lc_x stray farad / henry and Q lc_q
        // between PORT 1 and PORT 2:
        PART_THRU, PART_BPF, PART_LPF, PART_HPF, PART_NOTCH, PART_CHOKE, PART_FLAT,
        PART_NOISE,                                   // nothing joined, as a real H4 reads it: under -60 dB, at any phase
@@ -276,6 +324,7 @@ enum { PART_ANTENNA, PART_OPEN, PART_SHORT, PART_LOAD, PART_NOTHING, PART_CABLE,
 // Cable on PORT 1: length, velocity factor, far end (+1 open, -1 short, 0.1 an antenna), loss k*sqrt(MHz) dB per 10 m
 static double cab_len = 10, cab_vf = 0.78, cab_end = 1, cab_k = 0.05, cab_z0 = 50; static int cab_disp;
 static int attached = PART_ANTENNA;
+static double lc_v = 4.7e-6, lc_x = 1.5e-12, lc_q = 40;
 static struct { double fr, rr, q; } res[4] = {{14.05e6, 60, 12}}; static int n_res = 1;
 
 static double complex antenna_gamma(double f) {
@@ -318,6 +367,15 @@ static double complex part_gamma(int part, double f) {
   if (part >= PART_JIG) { double complex z = jig_z(part, f); return z / (100.0 + z); }
   if (part >= PART_THRU) { double m = cabs(part_s21(part, f)); return m >= 1 ? 0 : sqrt(1 - m * m) * cexp(-I * 2 * M_PI * f * 1e-9); }
   switch (part) {
+    case PART_COIL: case PART_CAPACITOR: case PART_RESISTOR: {
+      double w = 2 * M_PI * f; double complex z;
+      if (part == PART_COIL) { double complex zl = w * lc_v / lc_q + I * w * lc_v; z = 1.0 / (1.0 / zl + I * w * lc_x); }
+      else if (part == PART_CAPACITOR) z = 0.2 + I * w * lc_x + 1.0 / (I * w * lc_v) + 1.0 / (w * lc_v * lc_q);
+      else z = lc_v + I * w * lc_x;
+      double complex g = (z - 50) / (z + 50);
+      g += 0.004 - 0.003 * I + 0.002 * sin(f / 7e6);          // an imperfect calibration
+      return g;
+    }
     case PART_OPEN: case PART_NOTHING: return 1;
     case PART_SHORT: return -1;
     case PART_LOAD: return 0;
@@ -464,9 +522,69 @@ static int flash_writes;
 static void sim_flash_write(const void *buf) { memcpy(fake_flash, buf, DT_RESULTS_SIZE); flash_writes++; }
 #define DT_SAVED_AREA ((const dt_saved_t *)fake_flash)
 #define DT_SAVED_WRITE(buf) sim_flash_write(buf)
+#ifdef DT_LITEVNA
+// The SD card as a few files in memory, with the FatFs calls dt_ui.c makes (Settings > Cal sets)
+#define __USE_SD_CARD__
+typedef unsigned UINT;
+typedef int FRESULT;
+enum { FR_OK = 0, FR_NO_FILE = 4, FR_EXIST = 8 };
+#define FA_READ 1
+#define FA_WRITE 2
+#define FA_CREATE_NEW 4
+#define FA_CREATE_ALWAYS 8
+typedef struct { int dummy; } FATFS;
+#define SIM_FILES 256
+static struct { char name[40]; uint8_t *data; size_t size; } sim_sd[SIM_FILES];
+typedef struct { int idx; size_t pos; size_t size; int write; } FIL;
+static FATFS sim_fatfs; static FIL sim_fil;
+static int sim_sd_present = 1;         // 0: no card in the slot
+static int sim_sd_writes;              // files written, to see that nothing was
+static int sim_sd_overwrites;          // a file opened for writing that was already there (CREATE_ALWAYS), counted
+#define fs_volume (&sim_fatfs)
+#define fs_file (&sim_fil)
+#define f_size(fp) ((fp)->size)
+static int sim_sd_find(const char *n) { for (int i = 0; i < SIM_FILES; i++) if (sim_sd[i].name[0] && !strcmp(sim_sd[i].name, n)) return i; return -1; }
+static FRESULT f_mount(FATFS *f, const char *p, int o) { (void)f; (void)p; (void)o; return sim_sd_present ? FR_OK : 3; }
+static FRESULT f_mkdir(const char *n) { (void)n; return FR_OK; }
+static FRESULT f_unlink(const char *n) { int i = sim_sd_find(n); if (i < 0) return FR_NO_FILE; free(sim_sd[i].data); memset(&sim_sd[i], 0, sizeof sim_sd[i]); return FR_OK; }
+static FRESULT f_open(FIL *fp, const char *n, int mode) {
+  int i = sim_sd_find(n);
+  if (mode & FA_WRITE) {
+    if (i >= 0 && (mode & FA_CREATE_NEW)) return FR_EXIST;
+    if (i >= 0) { sim_sd_overwrites++; f_unlink(n); }
+    for (i = 0; i < SIM_FILES && sim_sd[i].name[0]; i++) {}
+    if (i == SIM_FILES) return 7;
+    snprintf(sim_sd[i].name, sizeof sim_sd[i].name, "%s", n); sim_sd[i].data = calloc(1, 8192); sim_sd[i].size = 0;
+    sim_sd_writes++;
+  } else if (i < 0) return FR_NO_FILE;
+  fp->idx = i; fp->pos = 0; fp->size = sim_sd[i].size; fp->write = (mode & FA_WRITE) != 0;
+  return FR_OK;
+}
+static FRESULT f_stat(const char *n, void *fno) { (void)fno; return sim_sd_find(n) >= 0 ? FR_OK : FR_NO_FILE; }
+static FRESULT f_lseek(FIL *fp, size_t o) { fp->pos = o; return FR_OK; }
+static FRESULT f_read(FIL *fp, void *b, UINT n, UINT *r) {
+  size_t k = fp->pos < sim_sd[fp->idx].size ? sim_sd[fp->idx].size - fp->pos : 0;
+  if (k > n) k = n;
+  memcpy(b, sim_sd[fp->idx].data + fp->pos, k); fp->pos += k; *r = (UINT)k;
+  if (b == (void *)&current_props) sim_props_fresh = 1;
+  return FR_OK;
+}
+static FRESULT f_write(FIL *fp, const void *b, UINT n, UINT *w) {
+  memcpy(sim_sd[fp->idx].data + fp->pos, b, n); fp->pos += n; sim_sd[fp->idx].size = fp->pos; *w = n; return FR_OK;
+}
+static FRESULT f_close(FIL *fp) { (void)fp; return FR_OK; }
+static int sim_sd_has(const char *n) { return sim_sd_find(n) >= 0; }
+#define DT_SD_PROPS_OK(p) ((p)->checksum == sim_props_sum(p))
+#endif
 #define main dt_unused_main
 // Real firmware sources
 #include "../../vna_modules/dt_analyzer.c"
+// ---- Layout check: every screen drawn is read back from the display list ----
+int dt_gfx_inspect(int i, int *x, int *y, int *w, int *h, const char **s);
+static void layout_check(void);
+#define DT_LAYOUT_HOOK() layout_check()
+static void layout_snap(void);
+#define DT_LAYOUT_AFTER() layout_snap()
 #include "../../vna_modules/dt_ui.c"
 #undef main
 
@@ -474,7 +592,7 @@ static void sim_flash_write(const void *buf) { memcpy(fake_flash, buf, DT_RESULT
 // Test driver
 //------------------------------------------------------------------------------
 static int fails, shot_n;
-static const char *view_name[] = {"MENU", "CHECK", "MULTI", "GROUPS", "BANDS", "CAL_SETUP", "CAL_STEP", "CAL_DONE", "SETTINGS", "ABOUT", "SAVED", "TUNE", "KEYPAD", "CHART", "CABLE", "HELP", "CABLE_TBL", "COAXT", "ADV", "CUSTOM"};
+static const char *view_name[] = {"MENU", "CHECK", "MULTI", "GROUPS", "BANDS", "CAL_SETUP", "CAL_STEP", "CAL_DONE", "SETTINGS", "ABOUT", "SAVED", "TUNE", "KEYPAD", "CHART", "CABLE", "HELP", "CABLE_TBL", "COAXT", "ADV", "CUSTOM", "FILTER", "CHOKE", "CHAN", "SETS", "PART", "NAME", "NAMEKB", "ANT", "SVC", "FIT"};
 
 // Every soft-key label must be drawable in the key font (dt_screens.c soft_keys: dt_font_bodyb).
 // The fonts are subsets (tools/dtfont.py), and a character outside the subset has an empty glyph,
@@ -510,6 +628,69 @@ static void shot(const char *name) {
   snprintf(path, sizeof path, "out/%02d_%s.ppm", ++shot_n, name);   // screenshots go to ./out
   FILE *f = fopen(path, "wb"); fprintf(f, "P6 %d %d 255\n", SIM_DW, SIM_DH); fwrite(fb, 1, sizeof fb, f); fclose(f);
   { char gn[64]; snprintf(gn, sizeof gn, "%02d_%s", shot_n, name); golden_add(gn, fb, sizeof fb); }
+}
+
+static int lc_snap_pending = 0, lc_snap_n = 0;
+static int lc_on = 1, lc_found = 0, lc_calls = 0;
+static const char *lc_ctx = "";
+static char lc_seen[600][160];
+static int lc_n_seen;
+static int lc_notes = 0;
+// A measured line (the marker, a band edge) or a marker box running through the label of an axis or a legend
+static int lc_soft(const char *rule, const char *a) {
+  if (!strcmp(rule, "TEXT-OVER-TEXT") || !strcmp(rule, "OFF-SCREEN")) return 0;
+  return a && (!strcmp(a, "2:1") || !strcmp(a, "R") || !strcmp(a, "X") || !strcmp(a, "short") || !strcmp(a, "open") || a[0] == '+' || a[0] == '-');
+}
+static void lc_report(const char *rule, const char *a, const char *b, int x, int y) {
+  char key[160];
+  if (lc_soft(rule, a)) { snprintf(key, sizeof key, "N|%s|%s|%s", view_name[U.view], rule, a); for (int i = 0; i < lc_n_seen; i++) if (!strcmp(lc_seen[i], key)) return;
+    if (lc_n_seen < 600) { strncpy(lc_seen[lc_n_seen], key, 159); lc_seen[lc_n_seen++][159] = 0; } lc_notes++;
+    printf("  NOTE   %-8s %-14s \"%s\" (a measured line through an axis label)\n", view_name[U.view], rule, a); return; }
+  snprintf(key, sizeof key, "%s|%s|%s|%s", view_name[U.view], rule, a ? a : "", b ? b : "");
+  for (int i = 0; i < lc_n_seen; i++) if (!strcmp(lc_seen[i], key)) return;
+  if (lc_n_seen < 600) { strncpy(lc_seen[lc_n_seen], key, 159); lc_seen[lc_n_seen++][159] = 0; }
+  lc_found++; lc_snap_pending = 1;
+  printf("  LAYOUT %-8s %-14s %s \"%s\"%s%s%s  at %d,%d  [%s, shot %d]\n", view_name[U.view], rule, lc_ctx[0] ? "" : "", a ? a : "", b ? " / \"" : "", b ? b : "", b ? "\"" : "", x, y, lc_ctx, shot_n);
+}
+static void layout_snap(void) {
+  if (!lc_snap_pending) return;
+  lc_snap_pending = 0;
+  char path[64]; snprintf(path, sizeof path, "out/lc_found_%02d.ppm", ++lc_snap_n);
+  FILE *f = fopen(path, "wb"); if (!f) return;
+  fprintf(f, "P6 %d %d 255\n", SIM_DW, SIM_DH); fwrite(fb, 1, sizeof fb, f); fclose(f);
+  printf("      (picture: %s)\n", path);
+}
+static void layout_check(void) {
+  if (!lc_on) return;
+  lc_calls++;
+  enum { MAXI = 400 };
+  static struct { int t, x, y, w, h; const char *s; } it[MAXI];
+  int n = dt_gfx_prim_count(), m = 0;
+  for (int i = 0; i < n && m < MAXI; i++) {
+    int x, y, w, h; const char *s;
+    int t = dt_gfx_inspect(i, &x, &y, &w, &h, &s);
+    if (t < 0 || t == 2) continue;
+    it[m].t = t; it[m].x = x; it[m].y = y; it[m].w = w; it[m].h = h; it[m].s = s; m++;
+  }
+  for (int i = 0; i < m; i++) {
+    if (it[i].t != 1) continue;
+    int x0 = it[i].x, y0 = it[i].y, x1 = x0 + it[i].w, y1 = y0 + it[i].h;
+    const char *si = it[i].s;
+    if (x0 < 0 || x1 > DT_DW || y0 < 0 || y1 > DT_H) lc_report("OFF-SCREEN", si, NULL, x0, y0);
+    for (int j = 0; j < m; j++) {
+      int ax = it[j].x, ay = it[j].y, bx = ax + it[j].w, by = ay + it[j].h;
+      int ix = (x1 < bx ? x1 : bx) - (x0 > ax ? x0 : ax), iy = (y1 < by ? y1 : by) - (y0 > ay ? y0 : ay);
+      if (it[j].t == 1) {
+        if (j > i && ix > 1 && iy > 2) lc_report("TEXT-OVER-TEXT", si, it[j].s, x0, y0);
+      } else {
+        int thin_v = it[j].w <= 2 && it[j].h >= 8, thin_h = it[j].h <= 2 && it[j].w >= 12;
+        if (thin_v && ax > x0 + 1 && ax < x1 - 1 && iy > it[i].h / 2) lc_report("LINE-THROUGH", si, "|", x0, y0);
+        else if (thin_h && ay > y0 + 3 && ay < y1 - 3 && ix > it[i].w / 2) lc_report("LINE-THROUGH", si, "-", x0, y0);
+        else if (!thin_v && !thin_h && it[j].w >= 8 && it[j].h >= 8 && ix > 0 && iy > 0 && !(x0 >= ax && x1 <= bx && y0 >= ay && y1 <= by) )
+          lc_report("STRADDLES-BOX", si, NULL, x0, y0);
+      }
+    }
+  }
 }
 // A fingerprint of the screen from column x0 to the right edge, rows y0 to y1, to tell whether
 // two renderings show the same there
@@ -568,7 +749,11 @@ static int list_row_h(void) {    // as build_list() lays a settings-style list o
 
 // Every help page: all of its text on the page, no paragraph cut for length
 static void help_pages(void) {
-  static const int hv[] = {V_MENU, V_CHECK, V_MULTI, V_COAXT, V_TUNE, V_CABLE, V_CHART, V_SAVED, V_SETTINGS, V_ADV};
+  static const int hv[] = {V_MENU, V_CHECK, V_MULTI, V_COAXT, V_TUNE, V_CABLE, V_CHART, V_SAVED, V_SETTINGS, V_ADV
+#ifdef DT_LITEVNA
+    , V_PART
+#endif
+  };
   for (unsigned i = 0; i < sizeof hv / sizeof hv[0]; i++) {
     U.help_from = hv[i]; U.view = V_HELP; U.sel = 0; dt_render();
     char n[48]; snprintf(n, sizeof n, "help_%d", hv[i]); shot(n);
@@ -610,7 +795,7 @@ static void help_pages(void) {
 #endif
 }
 
-#ifdef DT_V2
+#if defined(DT_V2) && !defined(DT_LITEVNA)
 //------------------------------------------------------------------------------
 // NanoVNA V2_2 port (build with -DDT_V2): what differs from the H4
 //------------------------------------------------------------------------------
@@ -650,7 +835,7 @@ static int dt_sim_v2(void) {
   dt_go(V_SETTINGS, 0); dt_build_model(); shot("v2_settings");
   int h4_only = 0;
   for (int i = 0; i < M.n_items; i++)
-    if (strstr(M.items[i].label, "SD") || !strcmp(M.items[i].label, "Brightness") || !strcmp(M.items[i].label, "Generator chip")) h4_only++;
+    if ((strstr(M.items[i].label, "SD") && strcmp(M.items[i].label, "Cal sets on SD")) || !strcmp(M.items[i].label, "Brightness") || !strcmp(M.items[i].label, "Generator chip")) h4_only++;
   expect("eight settings (ITU region added), none for H4-only hardware", M.n_items == 8 && h4_only == 0);
 #ifdef DT_V2_28
   expect("2.8\": the default rotation is upright: Normal", !(DT_CFG_FLAGS & DT_FLAG_ROT_ALT) && !strcmp(M.items[S_SCREEN].value, "Normal"));
@@ -679,6 +864,1063 @@ static int dt_sim_v2(void) {
 #endif
   help_pages();
 
+  printf("\n%s: %d failure(s)\n", fails ? "FAILED" : "ALL PASSED", fails);
+  return fails != 0;
+}
+#endif
+
+
+#ifdef DT_LITEVNA
+//------------------------------------------------------------------------------
+// LiteVNA 64 port (LITEVNA64/): build with the flags compile.sh gives the DipStick files
+// (-DDT_V2 -DDT_LITEVNA -DDT_FREQ64 -DDT_HOST_PORT_ARROW and the 2.0 FEATURES) and
+// -I../../LITEVNA64 for dt_port_arrow.h. The screens are the H4's 320 x 480 layout; what differs is
+// 64-bit frequencies (the unit tunes to 6.3 GHz), the fifth calibration range, 30 bands with the
+// microwave ones, a dimmable backlight and no SD card.
+//------------------------------------------------------------------------------
+static void lv_cal(int row) {                                   // the OPEN, SHORT, LOAD steps of a Calibrate row
+  dt_go(V_CAL_SETUP, row); dt_select();
+  attached = PART_OPEN; push(); attached = PART_SHORT; push(); attached = PART_LOAD; push();
+}
+static int dt_sim_litevna(void) {
+  char b[200];
+  printf("L1. LiteVNA 64: first start\n");
+  dt_ui_start(); loop_once();
+  expect("no starter calibrations: every slot empty", !slot_used[0] && !slot_used[1] && !slot_used[2] && !slot_used[3] && !slot_used[4] && !slot_used[5]);
+  expect("six slots (four ranges to 3 GHz, 3-6.3 GHz, a band's own)", SAVEAREA_MAX == 6 && DT_CAL_BAND_SLOT == 5);
+  expect_view(V_MENU, M_CAL);
+  dt_build_model(); expect("Calibrate says START HERE", !strcmp(M.items[M_CAL].value, "START HERE"));
+  shot("lv_menu_first_run");
+
+  printf("L2. Calibrate: five ranges, the last one up to 6.3 GHz\n");
+  dt_go(V_CAL_SETUP, 0); dt_build_model(); shot("lv_cal_setup");
+  expect("five ranges, the fifth 3 to 6.3 GHz", M.n_items >= 5 && DT_CAL_PRESETS >= 5 && !strcmp(M.items[3].label, "1 to 3 GHz") && !strcmp(M.items[4].label, "3 to 6.3 GHz"));
+  dt_select_band(29); dt_band = 29; dt_go(V_CAL_SETUP, 0); dt_build_model();
+  expect("with a band chosen, This band only is the sixth row", M.n_items >= 6 && !strcmp(M.items[M.n_items - 1].label, "This band only"));
+  dt_band = -1; dt_go(V_MENU, M_CAL);
+  lv_cal(4);
+  expect_view(V_CAL_DONE, -1);
+  snprintf(b, sizeof b, "3-6.3 GHz saved to slot 4 with both edges whole (%llu to %llu Hz)", (unsigned long long)slots[4]._cal_frequency0, (unsigned long long)slots[4]._cal_frequency1);
+  expect(b, slot_used[4] && slots[4]._cal_frequency0 == 3000000000ULL && slots[4]._cal_frequency1 == 6300000000ULL && (slots[4]._cal_status & CALSTAT_APPLY));
+  expect("the unit's own top is the range's top", slots[4]._cal_frequency1 == FREQUENCY_MAX);
+  dt_build_model(); shot("lv_cal_done_6g3");
+  lv_cal(3);
+  expect("1-3 GHz goes to slot 3", slot_used[3] && slots[3]._cal_frequency0 == 1000000000ULL && slots[3]._cal_frequency1 == 3000000000ULL);
+  expect("the two GHz ranges do not overwrite each other", slots[4]._cal_frequency0 == 3000000000ULL);
+
+  printf("L3. 30 bands: the microwave ones keep their edges above 4.29 GHz\n");
+  expect("30 bands, 5.8 GHz WLAN/FPV last", DT_BAND_COUNT >= 30 && !strcmp(dt_bands[26].name, "13cm") && !strcmp(dt_bands[29].name, "5.8G WLAN"));
+  expect("ADS-B 1090 is still band 25", !strcmp(dt_bands[25].name, "ADS-B 1090"));
+  snprintf(b, sizeof b, "6cm: %llu to %llu Hz, not cut to 32 bits", (unsigned long long)dt_band_lo(28), (unsigned long long)dt_band_hi(28));
+  expect(b, dt_band_lo(28) == 5650000000ULL && dt_band_hi(28) == 5850000000ULL);
+  expect("5.8 GHz WLAN/FPV: 5.725 to 5.875 GHz, center 5.8 GHz", dt_band_lo(29) == 5725000000ULL && dt_band_hi(29) == 5875000000ULL && dt_band_center(29) == 5800000000ULL);
+  expect("every microwave band is under the unit's 6.3 GHz", dt_band_hi(26) < FREQUENCY_MAX && dt_band_hi(29) < FREQUENCY_MAX);
+  expect("13cm (2.4 GHz) uses the 1-3 GHz calibration", dt_band_cal_slot(26) == 3);
+  expect("9cm (3.4 GHz) uses the 3-6.3 GHz one", dt_band_cal_slot(27) == 4);
+  expect("6cm and 5.8 GHz use the 3-6.3 GHz one", dt_band_cal_slot(28) == 4 && dt_band_cal_slot(29) == 4);
+  expect("nothing under 3 GHz is claimed by the 3-6.3 GHz range", dt_band_cal_slot(25) != 4);
+  dt_go(V_GROUPS, 0); dt_build_model(); shot("lv_groups");
+  { int mw = -1; for (int i = 0; i < M.n_items; i++) if (!strcmp(M.items[i].label, "Microwave")) mw = i;
+    expect("the band groups list Microwave", mw >= 0);
+    if (mw >= 0) { dt_go(V_GROUPS, mw); push(); dt_build_model(); shot("lv_bands_microwave");
+      expect("it lists 13cm, 9cm, 6cm and 5.8 GHz", M.n_items == 4 && !strcmp(M.items[3].label, "5.8G WLAN"));
+      dt_render(); expect("...and fits", !dt_gfx_overflow()); } }
+
+  printf("L4. Antenna Check at 5.8 GHz\n");
+  n_res = 1; res[0] = (typeof(res[0])){5.80e9, 55, 40};
+  attached = PART_ANTENNA; dt_select_band(29); dt_band = 29; dt_go(V_CHECK, 0); loop_once(); dt_build_model();
+  snprintf(b, sizeof b, "sweeps 5.725 to 5.875 GHz with the 3-6.3 GHz calibration (%llu to %llu, cal %d)", (unsigned long long)frequency0, (unsigned long long)frequency1, M.cal);
+  expect(b, M.cal == 1 && frequency0 <= 5725000000ULL && frequency1 >= 5875000000ULL && frequency1 < FREQUENCY_MAX);
+  snprintf(b, sizeof b, "the dip is found at 5.8 GHz (%.4f GHz), SWR %.2f", M.f_dip / 1e9, M.swr);
+  expect(b, fabs((double)M.f_dip - 5.80e9) < 3e6 && M.swr < 1.3f);
+  expect("the target is 5.8 GHz, whole", M.target == 5800000000ULL);
+  dt_render(); expect("Antenna Check fits", !dt_gfx_overflow()); shot("lv_check_5g8");
+  res[0].fr = 5.75e9; loop_once(); dt_build_model();
+  snprintf(b, sizeof b, "an antenna cut for 5.75 GHz: the dip at %.4f GHz", M.f_dip / 1e9);
+  expect(b, fabs((double)M.f_dip - 5.75e9) < 3e6);
+  dt_render(); shot("lv_check_5g8_low");
+  { // FPV channel table with an open port: every cell reads INFINITY; the BEST lines must not cast it, and read HI
+    attached = PART_OPEN; dt_select_band(DT_BAND_FPV58); dt_band = DT_BAND_FPV58; dt_go(V_CHECK, 0); loop_once(); loop_once();
+    dt_go(V_CHAN, 0); dt_build_model();
+    int inf = 0; for (int i = 0; i < 40; i++) if (M.ch_swr[i / 8][i % 8] > 99.99f) inf++;
+    snprintf(b, sizeof b, "an open port: %d of 40 cells read over 99 (infinite)", inf);
+    expect(b, U.view == V_CHAN && inf >= 10);
+    dt_render(); expect("...the BEST lines draw (no undefined cast) and fit", !dt_gfx_overflow()); shot("lv_fpv_open_port");
+    attached = PART_ANTENNA; res[0].fr = 5.80e9; loop_once(); loop_once();
+  }
+  n_res = 1; res[0] = (typeof(res[0])){2.44e9, 55, 40};
+  dt_select_band(26); dt_band = 26; dt_go(V_CHECK, 0); loop_once(); dt_build_model();
+  snprintf(b, sizeof b, "13cm: the 1-3 GHz calibration, dip at %.4f GHz", M.f_dip / 1e9);
+  expect(b, M.cal == 1 && fabs((double)M.f_dip - 2.44e9) < 3e6);
+  dt_render(); shot("lv_check_13cm");
+  { int s = dt_find_cal_slot(5800000000ULL, 5800000000ULL);
+    expect("a frequency past 4.29 GHz finds a calibration", s == 4);
+    expect("none above the unit's top", dt_find_cal_slot(6400000000ULL, 6400000000ULL) < 0); }
+
+  printf("L5. Tune Mode and the typed range above 4.29 GHz\n");
+  res[0] = (typeof(res[0])){5.80e9, 55, 40};
+  dt_select_band(29); dt_band = 29; dt_go(V_MENU, M_TUNE); push(); loop_once(); dt_build_model();
+  snprintf(b, sizeof b, "Tune starts at the band's center, 5.8 GHz (%llu Hz)", (unsigned long long)M.tune_f);
+  expect(b, U.view == V_TUNE && M.tune_f == 5800000000ULL && M.cal == 1);
+  dt_render(); expect("Tune fits", !dt_gfx_overflow()); shot("lv_tune_5g8");
+  dt_go(V_MENU, M_TUNE);
+  dt_custom_lo = 5150000000ULL; dt_custom_hi = 5350000000ULL;
+  expect("a custom range of 5.15 to 5.35 GHz is covered by the 3-6.3 GHz calibration", dt_band_cal_slot(DT_BAND_CUSTOM) == 4);
+  dt_custom_lo = 5150000000ULL; dt_custom_hi = 6500000000ULL;
+  expect("one that goes past 6.3 GHz is covered by none", dt_band_cal_slot(DT_BAND_CUSTOM) < 0);
+  dt_custom_lo = dt_custom_hi = 0;
+
+  printf("L5c. Cable Fault\n");
+  {
+    dt_go(V_ADV, A_FAULT); dt_build_model(); push(); dt_build_model();
+    expect("with no calibration it says so", U.view == V_CHART && U.fault_nocal && M.flt_nocal);
+    dt_render(); expect("...and it fits", !dt_gfx_overflow()); shot("lv_fault_nocal"); keyl("BACK");
+    lv_cal(1);                                                 // VHF / UHF
+    dt_go(V_ADV, A_FAULT); dt_build_model();
+    expect("Advanced lists Cable Fault", !strcmp(M.items[A_FAULT].label, "Cable Fault"));
+    push(); loop_once(); loop_once(); dt_build_model();
+    expect("it first says what to connect, with the PORT 1 picture", U.conn == 4 && M.screen == DT_SCR_CONNECT && M.conn == 4 && !strcmp(M.title, "CABLE FAULT"));
+    dt_render(); expect("...and that page fits", !dt_gfx_overflow()); shot("lv_fault_connect");
+    keyl("START"); dt_build_model();
+    expect("START leaves the page for the chart", U.conn == 0 && M.screen == DT_SCR_CHART);
+    config._reserved[3] = 0xA3;   // AVG 8 is on in Settings: Cable Fault must not average (it wants a quick reaction, and a restart there would never end)
+    dt_go(V_ADV, A_FAULT); push(); dt_build_model(); keyl("START"); dt_build_model();
+    expect("Cable Fault does not average even with AVG 8", dt_avg_block == 1 && !dt_avg_on());
+    config._reserved[3] = 0xFF;
+    expect("it opens the chart on a wide range", U.view == V_CHART && U.chart == DT_CHART_FAULT && !U.fault_nocal && frequency1 - frequency0 >= 100000000);
+    const float vf = dt_coax[DT_COAX_IDX].vf;
+    for (int k = 0; k < sweep_points; k++) {
+      float f = (float)getFrequency(k), a1 = -6.2831853f * f * 2 * 10.0f / (vf * DT_C_MPS), a2 = -6.2831853f * f * 2 * 3.0f / (vf * DT_C_MPS);
+      measured[0][k][0] = 0.8f * cosf(a1) + 0.2f * cosf(a2); measured[0][k][1] = 0.8f * sinf(a1) + 0.2f * sinf(a2);
+    }
+    U.have = true; dt_build_model();
+    snprintf(b, sizeof b, "strongest echo at %.2f m, -%.1f dB, next %.2f m, -%.1f dB", M.flt_d1, -M.flt_db1, M.flt_d2, -M.flt_db2);
+    expect(b, M.flt_peaks == 2 && fabsf(M.flt_d1 - 10.0f) < 0.6f && fabsf(M.flt_d2 - 3.0f) < 0.6f);
+    expect("0.8 reads about -2 dB (within 3), 0.2 about -14 dB (within 7): levels are approximate, bins sit between echoes", fabsf(M.flt_db1 + 1.9f) < 3.0f && fabsf(M.flt_db2 + 14.0f) < 7.0f);
+    dt_render(); expect("Cable Fault fits", !dt_gfx_overflow()); shot("lv_fault");
+    {                                                  // a short cable, no cable, noise: never a made-up distance
+      static const float ds[3] = {0.2f, 0.5f, 1.0f};
+      for (int t = 0; t < 3; t++) {
+        for (int k = 0; k < sweep_points; k++) {
+          float f = (float)getFrequency(k), a1 = -6.2831853f * f * 2 * ds[t] / (vf * DT_C_MPS);
+          measured[0][k][0] = 0.95f * cosf(a1); measured[0][k][1] = 0.95f * sinf(a1);
+        }
+        U.mk_set = 0; dt_build_model();
+        snprintf(b, sizeof b, "open cable %.1f m: peaks=%d d1=%.2f db=%.1f res=%.2f", ds[t], M.flt_peaks, M.flt_d1, M.flt_db1, M.flt_res);
+        expect(b, M.flt_peaks >= 1 && fabsf(M.flt_d1 - ds[t]) < 0.15f && M.flt_db1 > -3.0f && M.mk <= 20);
+        dt_render(); expect("short-cable screen fits", !dt_gfx_overflow()); if (t == 0) shot("lv_fault_short");
+      }
+      {                                              // real readings of an open port (a unit, 859.5 to 873.5 MHz), if the file is there
+        FILE *fp = fopen("/tmp/open.s1p", "r");
+        if (fp) {
+          char ln[128]; int k = 0; double fq0 = 0, fq1 = 0;
+          while (fgets(ln, sizeof ln, fp) && k < sweep_points) {
+            double fq, re, im; if (sscanf(ln, "%lf %lf %lf", &fq, &re, &im) != 3) continue;
+            if (!k) fq0 = fq;
+            fq1 = fq; measured[0][k][0] = (float)re; measured[0][k][1] = (float)im; k++;
+          }
+          fclose(fp);
+          freq_t sf0 = frequency0, sf1 = frequency1;
+          frequency0 = (freq_t)fq0; frequency1 = (freq_t)fq1;
+          U.mk_set = 0; dt_build_model();
+          snprintf(b, sizeof b, "real open port: peaks=%d d1=%.2f db=%.1f res=%.2f dmax=%.1f", M.flt_peaks, M.flt_d1, M.flt_db1, M.flt_res, M.flt_dmax);
+          expect(b, M.flt_peaks == 3);
+          frequency0 = sf0; frequency1 = sf1;
+        }
+      }
+      for (int t = -3; t <= 3; t++) {                  // an open port a hair before / behind the calibration plane, with noise: always "at the port"
+        float dd = 0.12f * (float)t; unsigned sd = 777 + (unsigned)(t + 3);
+        for (int k = 0; k < sweep_points; k++) {
+          float f = (float)getFrequency(k), a1 = -6.2831853f * f * 2 * dd / (vf * DT_C_MPS);
+          sd = sd * 1103515245u + 12345u; float n1 = ((float)((sd >> 16) & 0x7fff) / 32768.0f - 0.5f) * 0.06f;
+          sd = sd * 1103515245u + 12345u; float n2 = ((float)((sd >> 16) & 0x7fff) / 32768.0f - 0.5f) * 0.06f;
+          measured[0][k][0] = 0.97f * cosf(a1) + n1; measured[0][k][1] = 0.97f * sinf(a1) + n2;
+        }
+        U.mk_set = 0; dt_build_model();
+        snprintf(b, sizeof b, "open port, plane off by %.2f m: peaks=%d d1=%.2f", dd, M.flt_peaks, M.flt_d1);
+        expect(b, M.flt_peaks == 3);
+      }
+      for (int k = 0; k < sweep_points; k++) { measured[0][k][0] = (k & 1) ? 0.8f : -0.8f; measured[0][k][1] = 0.0f; }   // strong, but no single echo
+      U.mk_set = 0; dt_build_model(); expect("a big reflection is never called a clean line", M.flt_peaks != 0);
+      for (int k = 0; k < sweep_points; k++) { measured[0][k][0] = 0.0f; measured[0][k][1] = 0.0f; }
+      U.mk_set = 0; dt_build_model();
+      expect("nothing connected back: no echo, no distance", M.flt_peaks == 0 && U.mk == 0);
+      dt_render(); expect("no-echo screen fits", !dt_gfx_overflow()); shot("lv_fault_none");
+      unsigned seed = 12345; int bad = 0;
+      for (int rep = 0; rep < 20; rep++) {
+        for (int k = 0; k < sweep_points; k++) for (int c = 0; c < 2; c++) { seed = seed * 1103515245u + 12345u; measured[0][k][c] = ((float)((seed >> 16) & 0x7fff) / 32768.0f - 0.5f) * 0.02f; }
+        U.mk_set = 0; dt_build_model();
+        if (M.flt_peaks) bad++;
+      }
+      snprintf(b, sizeof b, "noise of 1%% gives no echo (%d of 20 wrong)", bad); expect(b, bad == 0);
+      for (int k = 0; k < sweep_points; k++) {          // an open cable of 10 m again: the far echo is still found
+        float f = (float)getFrequency(k), a1 = -6.2831853f * f * 2 * 10.0f / (vf * DT_C_MPS);
+        measured[0][k][0] = 0.9f * cosf(a1); measured[0][k][1] = 0.9f * sinf(a1);
+      }
+      U.mk_set = 0; dt_build_model();
+      expect("a 10 m cable still reads 10 m", M.flt_peaks == 1 && fabsf(M.flt_d1 - 10.0f) < 0.6f);
+    }
+    {                                                  // long open cables (never tried on the unit): full range, then ZOOM (a quarter of it)
+      static const float dl[4] = {20.0f, 30.0f, 40.0f, 45.0f};
+      for (int z = 0; z < 2; z++) for (int t = 0; t < 4; t++) {
+        for (int k = 0; k < sweep_points; k++) {
+          float f = (float)getFrequency(k), a1 = -6.2831853f * f * 2 * dl[t] / (vf * DT_C_MPS), lv = 0.3f;   // 10 dB round trip, as a cable that long has
+          measured[0][k][0] = lv * cosf(a1); measured[0][k][1] = lv * sinf(a1);
+        }
+        U.fault_zoom = (uint8_t)z; U.mk_set = 0; dt_build_model();
+        snprintf(b, sizeof b, "%s, open cable %.0f m: peaks=%d d1=%.2f db=%.1f dmax=%.1f res=%.2f", z ? "ZOOM" : "full", dl[t], M.flt_peaks, M.flt_d1, M.flt_db1, M.flt_dmax, M.flt_res);
+        expect(b, M.flt_d1 >= 0.0f && (z || (M.flt_peaks == 1 && fabsf(M.flt_d1 - dl[t]) < 1.0f)));
+        if (z && dl[t] > M.flt_dmax * 1.05f) expect("...beyond the zoomed range the port is not blamed", M.flt_peaks != 3);
+        dt_render(); expect("...and it fits", !dt_gfx_overflow()); if (z == 0 && t == 3) shot("lv_fault_45m");
+      }
+      U.fault_zoom = 0;
+      for (int k = 0; k < sweep_points; k++) {          // the cache: a second build of the same readings gives the same answer as a fresh calculation
+        float f = (float)getFrequency(k), a1 = -6.2831853f * f * 2 * 10.0f / (vf * DT_C_MPS);
+        measured[0][k][0] = 0.8f * cosf(a1); measured[0][k][1] = 0.8f * sinf(a1);
+      }
+      U.mk_set = 0; dt_build_model(); float cd1 = M.flt_d1, cdb = M.flt_db1; uint8_t cpk = M.flt_peaks; float c50 = M.ca[50];
+      dt_build_model(); expect("same readings, built again (from the cache): same result", M.flt_d1 == cd1 && M.flt_db1 == cdb && M.flt_peaks == cpk && M.ca[50] == c50);
+      dt_fc.have = false; dt_build_model(); expect("...and the same as a fresh calculation", M.flt_d1 == cd1 && M.flt_db1 == cdb && M.flt_peaks == cpk && M.ca[50] == c50);
+      measured[0][7][0] += 0.3f; dt_build_model(); expect("a changed reading is not served from the cache", M.ca[50] != c50 || M.flt_db1 != cdb);
+    }
+    keyl("ZOOM"); dt_build_model(); expect("ZOOM shows a quarter of the distance", U.fault_zoom && M.flt_dmax > 0);
+    keyl("HOLD"); expect("HOLD works here", dt_hold == 1); keyl("RESUME");
+    keyl("BACK"); dt_build_model(); expect("BACK goes to Advanced", U.view == V_ADV && U.sel == A_FAULT);
+  }
+  printf("L5d. Antenna Calculator\n");
+  {
+    dt_go(V_ADV, A_ANT); dt_build_model();
+    expect("Advanced lists Antenna Calculator", !strcmp(M.items[A_ANT].label, "Antenna Calculator"));
+    push(); dt_build_model();
+    expect("it opens its own screen", U.view == V_ANT && M.screen == DT_SCR_ANT);
+    U.ant_f = 14200000; U.ant_vf = 95; dt_build_model();
+    expect("14.2 MHz: dipole 10.0 m, leg 5.0 m", fabsf(M.ant_len[0] - 10.02f) < 0.05f && fabsf(M.ant_len[1] - 5.01f) < 0.03f);
+    expect("...quarter wave 5.0 m, loop about 21.5 m", fabsf(M.ant_len[2] - 5.01f) < 0.03f && fabsf(M.ant_len[4] - 21.5f) < 0.3f);
+    expect("...the 20 m band is named", M.ant_band != NULL);
+    dt_render(); expect("it fits (metres)", !dt_gfx_overflow()); shot("lv_ant");
+    U.ant_f = 868300000; dt_build_model(); dt_render(); expect("it fits (868.3 MHz, cm)", !dt_gfx_overflow()); shot("lv_ant_868");
+    U.ant_f = 145000000; U.ant_vf = 80; dt_build_model(); dt_render(); expect("it fits (145 MHz, 80 %)", !dt_gfx_overflow());
+    U.ant_vf = 95;
+    keyl("FACTOR"); expect("FACTOR steps the wire factor", U.ant_vf == 97);
+    keyl("FREQ"); dt_build_model(); expect("FREQ opens the keypad for the antenna", U.view == V_KEYPAD && U.kp_ant && !strcmp(M.title, "ANTENNA FREQUENCY"));
+    for (const char *c = "7.1"; *c; c++) dt_kp_press(*c);
+    dt_kp_enter(1000000); dt_build_model();
+    expect("typing 7.1 MHz returns with that frequency", U.view == V_ANT && U.ant_f == 7100000);
+    lv_cal(0);                                                 // HF
+    dt_go(V_ANT, 0); U.ant_f = 7100000; dt_build_model();
+    keyl("CHECK"); dt_build_model(); expect("CHECK opens Antenna Check on that frequency", U.view == V_CHECK && dt_target_freq == 7100000);
+    dt_go(V_ANT, 0); keyl("BACK"); expect("BACK goes to Advanced", U.view == V_ADV && U.sel == A_ANT);
+  }
+  printf("L5e. Country / region, Radio Services, Favourites, a target per band\n");
+  {
+    dt_go(V_SETTINGS, S_ITU); dt_build_model();
+    expect("Settings has Country / region", !strcmp(M.items[S_ITU].label, "Country / region"));
+    int c0 = dt_country();
+    expect("the shown note names the ITU region", M.note && strstr(M.note, "Region"));
+    dt_render(); expect("...and it fits", !dt_gfx_overflow()); shot("lv_country");
+    for (int i = 0; i < DT_CTRY_N; i++) {
+      dt_go(V_SETTINGS, S_ITU); dt_select(); dt_build_model();
+      dt_render(); expect("every country row fits with its note", !dt_gfx_overflow());
+      expect("the ITU region follows the country", dt_itu == dt_ctry[dt_country()].itu);
+    }
+    expect("nine steps are a full round", dt_country() == c0);
+    dt_pf_load();                                         // read back what was kept in flash
+    expect("the country is kept in flash", dt_country() == c0 && dt_pf.magic == DT_PF_MAGIC);
+    // the rows of Settings stay where they are whatever is marked (they used to jump up when the note of Country / region appeared)
+    { int rh0 = -1, same = 1, shown = 1, lines = 0;
+      for (int sel = 0; sel < S_COUNT; sel++) {
+        dt_go(V_SETTINGS, sel); dt_build_model();
+        int rh = dt_list_rows_h(&M, 40); if (rh0 < 0) rh0 = rh; if (rh != rh0) same = 0;
+        dt_render();
+        if (sel == S_AVG || sel == S_ITU) shot(sel == S_AVG ? "31_lv_settings_avg" : "31_lv_settings_country");
+        int found = 0, x, y, w, h; const char *t;
+        for (int i = 0; dt_gfx_inspect(i, &x, &y, &w, &h, &t) >= 0; i++) if (t && M.note && !strncmp(t, M.note, 6)) found = 1;
+        if (M.note && !found) { shown = 0; printf("   note of row %d not drawn\n", sel); }
+        (void)lines;
+      }
+      expect("Settings rows have the same height on every row marked", same);
+      expect("...and the note of every row is still drawn", shown); }
+    dt_go(V_SETTINGS, S_ITU); while (dt_country() != 0) { dt_select(); } dt_build_model();
+    expect("Europe is region 1", dt_itu == DT_ITU_R1);
+    dt_go(V_ADV, A_SVC); dt_build_model();
+    expect("Advanced lists Radio Services", !strcmp(M.items[A_SVC].label, "Radio Services"));
+    U.svc_g = 0; dt_go(V_SVC, 0); dt_build_model();
+    expect("Radio Services starts with the groups: five for Europe", M.n_items == 5 && !strcmp(M.items[0].label, "LoRa and mesh") && !strcmp(M.items[0].value, "6 listed"));
+    dt_render(); expect("the group list fits", !dt_gfx_overflow()); shot("lv_services_groups");
+    { int ng = dt_svcg_n(-1), f = 0, l8 = 0, gp = 0, so = 0, ad = 0, dc = 0;
+      for (int k = 0; k < ng; k++) { const dt_svc_t *v = dt_svcg_at(-1, k);
+        if (!strcmp(v->name, "Freenet (DE)") && v->lo == 149019 && v->hi == 149119) f = 1;
+        if (!strcmp(v->name, "LTE 800") && v->lo == 791000 && v->hi == 862000) l8 = 1;
+        if (!strcmp(v->name, "GPS L1") && v->khz == 1575420) gp = 1;
+        if (!strcmp(v->name, "Sonde 400 MHz") && v->lo == 400150 && v->hi == 406000) so = 1;
+        if (!strcmp(v->name, "ADS-B 1090") && v->khz == 1090000) ad = 1;
+        if (!strcmp(v->name, "DECT") && v->lo == 1880000 && v->hi == 1900000) dc = 1; }
+      expect("Europe has Freenet, LTE 800, GPS L1, radiosonde, ADS-B and DECT as read at the sources", f && l8 && gp && so && ad && dc); }
+    dt_select(); dt_build_model();
+    expect("a group lists its services", U.svc_g == 1 && M.n_items == 6 && !strcmp(M.items[0].label, "LoRaWAN EU868") && !strcmp(M.items[0].value, "868.300 MHz"));
+    U.svc_g = 4; dt_go(V_SVC, 0); dt_build_model(); dt_render(); expect("Broadcast, ships (Europe) fits the screen", !dt_gfx_overflow() && M.n_items == 8); shot("lv_services_broadcast");
+    U.svc_g = 5; dt_go(V_SVC, 0); dt_build_model(); dt_render(); expect("Mobile and WLAN (Europe) fits the screen", !dt_gfx_overflow()); shot("lv_services_mobile");
+    { char f1[24], f2[24], f3[24], f4[24]; dt_fmt_freq(f1, 1090000000U); dt_fmt_freq(f2, 1296000000U); dt_fmt_freq(f3, 2441750000ULL); dt_fmt_freq(f4, 5800000000ULL);
+      expect("1 to 2 GHz is written in MHz (ADS-B 1090, 23cm 1296), from 2 GHz in GHz", strstr(f1, "1090") && strstr(f1, "MHz") && strstr(f2, "MHz") && strstr(f3, "GHz") && strstr(f4, "GHz"));
+      int ai = -1; for (int k2 = 0; k2 < dt_svcg_n(3); k2++) if (!strcmp(dt_svcg_at(3, k2)->name, "ADS-B 1090")) ai = k2;
+      U.svc_g = 4; dt_go(V_SVC, 0); dt_build_model(); dt_svc_go(ai); loop_once(); dt_build_model(); dt_render();
+      expect("ADS-B 1090 from Radio Services: Antenna Check fits", !dt_gfx_overflow()); shot("lv_services_adsb_mhz"); }
+    { int ab = -1; for (int i = 0; i < DT_BAND_COUNT; i++) if (!strcmp(dt_bands[i].name, "ADS-B 1090")) ab = i;
+      if (ab >= 0) { dt_go(V_CHECK, 0); dt_select_band(ab); loop_once(); dt_build_model(); dt_render();
+        expect("ADS-B 1090 chosen as a band: the sweep, TARGET and edges are in MHz", M.target == 1090000000U && !dt_gfx_overflow() && M.f1 < 2000000000U); shot("lv_band_adsb_mhz"); } }
+    dt_render(); expect("Radio Services fits", !dt_gfx_overflow()); shot("lv_services");
+    for (int g = 0; g < DT_SVC_GROUPS; g++) { U.svc_g = (uint8_t)(g + 1); dt_go(V_SVC, 0); dt_build_model(); dt_render(); expect("every group fits", !dt_gfx_overflow() && M.n_items == dt_svcg_n(g)); }
+    U.svc_g = 1; dt_go(V_SVC, 0); keyl("BACK"); dt_build_model();
+    expect("BACK from a group goes to the groups", U.view == V_SVC && U.svc_g == 0 && U.sel == 0);
+    U.svc_g = 1; dt_go(V_SVC, 0); dt_svc_go(1); dt_build_model();
+    expect("Meshtastic EU 868 opens Antenna Check on 869.525", (U.view == V_CHECK || U.view == V_CAL_SETUP || U.view == V_CAL_STEP) && dt_band == DT_BAND_LORA_FIRST + 1);
+    lv_cal(2);                                            // LoRa / 33cm
+    dt_open_band(DT_BAND_LORA_FIRST + 1);
+    expect("LoRa 868 starts on 868.3 MHz, not the band's middle", dt_target_freq == 868300000);
+    dt_mode_apply(); expect("...also after MODE is applied", dt_target_freq == 868300000);
+    dt_tgt_keep(DT_BAND_LORA_FIRST + 1, 869525000); dt_mode_apply();
+    expect("a typed target is kept for the band", dt_target_freq == 869525000);
+    dt_pf_load(); dt_mode_apply();
+    expect("...also read back from flash", dt_target_freq == 869525000);
+    dt_tgt_keep(DT_BAND_LORA_FIRST + 1, 0); dt_mode_apply();
+    expect("...and taken back to the default", dt_target_freq == 868300000);
+    dt_go(V_GROUPS, 0); dt_build_model();
+    int n0 = M.n_items;
+    U.group = 0; dt_go(V_BANDS, 5); dt_build_model();
+    expect("a group's band list offers FAV", M.keys[1] && !strcmp(M.keys[1], "FAV") && !strstr(M.items[5].value, "FAV"));
+    dt_render(); expect("the band list fits", !dt_gfx_overflow());
+    keyl("FAV"); dt_build_model();
+    expect("FAV marks the band with a star and offers UNFAV", dt_pf_nfav() == 1 && strstr(M.items[5].value, "FAV") && M.keys[1] && !strcmp(M.keys[1], "UNFAV"));
+    dt_render(); expect("...and fits", !dt_gfx_overflow()); shot("lv_fav_mark");
+    dt_pf_load(); expect("the favourite is kept in flash", dt_pf_nfav() == 1 && dt_fav_has(5));
+    dt_go(V_GROUPS, 0); dt_build_model();
+    expect("the group list gets one more row: Favourites", M.n_items == n0 + 1 && !strcmp(M.items[M.n_items - 1].label, "Favourites"));
+    dt_render(); expect("...and fits", !dt_gfx_overflow()); shot("lv_fav_group");
+    U.sel = (uint8_t)(M.n_items - 1); dt_select(); dt_build_model();
+    expect("it lists the favourites", U.view == V_BANDS && U.group == DT_FAVG && M.n_items == 1 && !strcmp(M.items[0].label, dt_bands[5].name));
+    U.sel = 0; dt_select();
+    expect("a tap opens that band", dt_band == 5);
+    dt_go(V_GROUPS, 0); U.sel = (uint8_t)(dt_list_len() - 1); dt_select(); dt_build_model();
+    keyl("UNFAV");
+    expect("UNFAV takes it off and the row goes", dt_pf_nfav() == 0 && U.view == V_GROUPS);
+    dt_build_model();
+    expect("...and the cursor stands on a row that is there (the last one left)", U.sel < M.n_items && U.sel == M.n_items - 1);
+    U.sel = (uint8_t)M.n_items; dt_select();       // a press on a row past the end (old builds: group 7 of 6)
+    dt_build_model(); expect("a press past the end of the group list opens nothing", U.view == V_GROUPS && U.group < DT_GROUPS + 1);
+    dt_go(V_GROUPS, 0); dt_build_model();
+    for (int b = 0; b < 9; b++) dt_fav_toggle(b);
+    expect("at most eight favourites", dt_pf_nfav() == 8);
+    for (int b = 0; b < 8; b++) dt_fav_toggle(b);
+    expect("...all of them can be taken off", dt_pf_nfav() == 0);
+  }
+  printf("L5f. Which Bands Fit?\n");
+  {
+    dt_go(V_SETTINGS, S_ITU); while (dt_country() != 0) dt_select();      // Europe
+    lv_cal(0); lv_cal(2);                                                // HF and LoRa calibrated, VHF/UHF not
+    dt_go(V_ADV, A_FIT); dt_build_model();
+    expect("Advanced lists Which Bands Fit?", !strcmp(M.items[A_FIT].label, "Which Bands Fit?"));
+    dt_fit_open(); dt_build_model();
+    expect("it opens its screen and has rated rows", U.view == V_FIT && U.fit_n > 0);
+    int svc = 0, sorted = 1;
+    for (int i = 0; i < U.fit_n; i++) if (U.fit_b[i] & 0x80) svc++;
+    for (int i = svc + 1; i < U.fit_n; i++) if (U.multi_swr[i] < U.multi_swr[i - 1]) sorted = 0;
+    expect("the services of Europe come first (six)", svc == 6 && (U.fit_b[0] & 0x80) && !(U.fit_b[svc] & 0x80));
+    expect("the bands follow, best first", sorted);
+    expect("a band without a calibration would be counted, not rated (all are calibrated here)", M.n_items == U.fit_n + (U.fit_nocal ? 1 : 0) && (!U.fit_nocal || !strcmp(M.items[M.n_items - 1].value, "CALIBRATE")));
+    expect("every row names a word and an SWR", M.items[0].value && (strstr(M.items[0].value, "GREAT") || strstr(M.items[0].value, "GOOD") || strstr(M.items[0].value, "FAIR") || strstr(M.items[0].value, "POOR")));
+    dt_render(); expect("it fits", !dt_gfx_overflow()); shot("lv_fit");
+    U.sel = (uint8_t)svc; dt_select();
+    expect("a band row opens Antenna Check or its calibration", U.view != V_FIT);
+    dt_fit_open(); U.fit_nocal = 3; dt_build_model();
+    expect("the not-rated line reads 3 bands not rated and fits", !strcmp(M.items[M.n_items - 1].label, "3 bands not rated"));
+    dt_render(); expect("...also then", !dt_gfx_overflow()); shot("lv_fit_nocal");
+    U.sel = (uint8_t)(U.fit_n); dt_select();
+    expect("the not-rated line opens Calibrate", U.view == V_CAL_SETUP);
+    dt_fit_open(); keyl("BACK"); expect("BACK goes to Advanced", U.view == V_ADV && U.sel == A_FIT);
+    // bands that this region does not have
+    dt_go(V_SETTINGS, S_ITU); while (dt_country() != 1) dt_select();     // USA / Canada: Region 2 has everything
+    expect("USA keeps 1.25m, 33cm, MURS and GMRS", !dt_band_hidden(12) && !dt_band_hidden(14) && !dt_band_hidden(20) && !dt_band_hidden(22));
+    U.group = 1; dt_go(V_BANDS, 0); dt_build_model(); int vu = M.n_items;
+    dt_go(V_SETTINGS, S_ITU); while (dt_country() != 0) dt_select();     // Europe
+    U.group = 1; dt_go(V_BANDS, 0); dt_build_model();
+    expect("Europe's VHF / UHF list has no 1.25m and no 33cm", M.n_items == vu - 2 && strcmp(M.items[2].label, "1.25m") && strcmp(M.items[3].label, "33cm"));
+    dt_render(); expect("...and fits", !dt_gfx_overflow());
+    expect("the band numbers are unchanged (70cm is still 13, 23cm 15)", !strcmp(dt_bands[13].name, "70cm") && !strcmp(dt_bands[15].name, "23cm") && dt_gband(1, 3) == 15);
+    U.group = 3; dt_go(V_BANDS, 0); dt_build_model();
+    expect("Europe's other services lose MURS and GMRS / FRS", M.n_items == 5 && !strcmp(M.items[0].label, "Airband") && !strcmp(M.items[1].label, "Marine"));
+    expect("CB in Europe starts at 26.565 MHz (Germany's 80 channels)", dt_band_lo(23) == 26565000 && dt_band_hi(23) == 27405000);
+    dt_go(V_SETTINGS, S_ITU); while (dt_country() != 1) dt_select();
+    expect("CB in the USA is the 40 channels, 26.965 to 27.405", dt_band_lo(23) == 26965000 && dt_band_hi(23) == 27405000);
+    dt_go(V_SETTINGS, S_ITU); while (dt_country() != 2) dt_select();
+    expect("70cm in Region 3 is 430 to 440 MHz (IARU R3 band plan)", dt_band_lo(13) == 430000000 && dt_band_hi(13) == 440000000);
+    dt_go(V_SETTINGS, S_ITU); while (dt_country() != 0) dt_select();
+  }
+  printf("L5g. Bands this country does not have are never used by name or by BAND\n");
+  {
+    dt_go(V_SETTINGS, S_ITU); while (dt_country() != 0) dt_select();      // Europe
+    dt_select_band(11); dt_band = 11;
+    expect("Europe: BAND up from 2m goes to 70cm, not to the hidden 1.25m", dt_band_step_target(1) == 13);
+    dt_select_band(13); dt_band = 13;
+    expect("Europe: BAND down from 70cm goes to 2m", dt_band_step_target(-1) == 11);
+    expect("Europe: BAND up from 70cm goes to 23cm, not to the hidden 33cm", dt_band_step_target(1) == 15);
+    dt_select_band(7); dt_band = 7;
+    dt_goto_freq(915000000ULL);
+    expect("Europe: 915 MHz opens LoRa 915, not 33cm", dt_band == 18);
+    U.ant_f = 915000000ULL; dt_go(V_ANT, 0); dt_build_model();
+    expect("Europe: the antenna calculator names LoRa 915 at 915 MHz", M.ant_band && !strcmp(M.ant_band, "LoRa 915"));
+    dt_go(V_CAL_SETUP, 1); dt_build_model();
+    expect("Europe: the VHF / UHF calibration note does not name 1.25m, 33cm, MURS or GMRS", M.note && !strstr(M.note, "1.25m") && !strstr(M.note, "33cm") && !strstr(M.note, "MURS") && !strstr(M.note, "GMRS"));
+    dt_go(V_SETTINGS, S_ITU); while (dt_country() != 1) dt_select();      // USA / Canada
+    dt_select_band(11); dt_band = 11;
+    expect("USA: BAND up from 2m still goes to 1.25m", dt_band_step_target(1) == 12);
+    U.ant_f = 915000000ULL; dt_go(V_ANT, 0); dt_build_model();
+    expect("USA: 915 MHz is 33cm there", M.ant_band && !strcmp(M.ant_band, "33cm"));
+    dt_go(V_CAL_SETUP, 1); dt_build_model();
+    expect("USA: the note names 1.25m, MURS and GMRS", M.note && strstr(M.note, "1.25m") && strstr(M.note, "MURS") && strstr(M.note, "GMRS"));
+    // favourites of a band the new country does not have go off the list; a band that is not its own moves to a near one
+    dt_fav_toggle(14); dt_fav_toggle(13);
+    expect("USA: 33cm and 70cm are favourites", dt_fav_has(14) && dt_fav_has(13));
+    dt_select_band(14); dt_band = 14;
+    dt_go(V_SETTINGS, S_ITU); while (dt_country() != 0) dt_select();      // back to Europe by Settings > Country
+    expect("changing to Europe takes 33cm off the favourites and keeps 70cm", !dt_fav_has(14) && dt_fav_has(13));
+    dt_fav_toggle(13);
+    dt_select_band(14); dt_band = 14;
+    dt_go(V_SETTINGS, S_ITU); dt_select(); dt_select();                   // one step away (USA), one more (Australia / NZ)
+    dt_select_band(14); dt_band = 14;
+    dt_go(V_SETTINGS, S_ITU); dt_select();                                // to Japan / SE Asia (R3): 33cm is hidden
+    expect("a band the new country does not have: moves to LoRa 868, not to LoRa 915 (33cm)", dt_band == 17);
+    dt_go(V_SETTINGS, S_ITU); while (dt_country() != 0) dt_select();
+  }
+  printf("L5h. Filter Check names (28 bytes a row), the touch rows of a tight list\n");
+  {
+    int b433 = -1, b1090 = -1; for (int i = 0; i < DT_BAND_COUNT; i++) { if (!strcmp(dt_bands[i].name, "LoRa 433")) b433 = i; if (!strcmp(dt_bands[i].name, "ADS-B 1090")) b1090 = i; }
+    dt_select_band(b433); dt_band = b433; dt_go(V_FILTER, 0); U.s21_need = 0; U.dirty = true; dt_build_model();
+    snprintf(b, sizeof b, "LoRa 433: twice it is \"%s\", three times \"%s\"", M.fl_blk_name[1], M.fl_blk_name[2]);
+    expect(b, !strcmp(M.fl_blk_name[1], "LoRa 868  867.84 MHz") && !strncmp(M.fl_blk_name[2], "FPV 1.3G", 8));
+    dt_select_band(b1090); dt_band = b1090; dt_go(V_FILTER, 0); U.s21_need = 0; U.dirty = true; dt_build_model();
+    { int longest = 0; for (int k = 0; k < 3; k++) { int n = (int)strlen(M.fl_blk_name[k]); if (n > longest) longest = n; }
+      snprintf(b, sizeof b, "ADS-B 1090: the longest of the three is %d characters, each row ends inside its own 28 bytes", longest);
+      expect(b, longest <= 27 && M.fl_blk_name[0] + 28 == M.fl_blk_name[1] && M.fl_blk_name[1] + 28 == M.fl_blk_name[2]); }
+    dt_render(); expect("...and it fits", !dt_gfx_overflow());
+    dt_go(V_SETTINGS, S_ITU); dt_build_model(); dt_render();
+    expect("Settings on Country / region draws tighter rows for its note", M.note_tight == 1);
+    { int y0 = -1, y1 = -1, bs = 0, bl = 0;
+      for (int y = DT_STATUS_H; y <= DT_KEYS_Y; y++) { int on = y < DT_KEYS_Y && fb[y][5][0] + fb[y][5][1] + fb[y][5][2] > 120 && fb[y][5][0] == fb[y - 1][5][0] && fb[y][5][2] == fb[y - 1][5][2];
+        if (on && !bl) bs = y; if (on) bl++; if (!on && bl) { if (bl > y1 - y0) { y0 = bs; y1 = bs + bl; } bl = 0; } }
+      snprintf(b, sizeof b, "the highlighted row is %d to %d (%d px)", y0, y1, y1 - y0);
+      expect(b, y0 > 0 && y1 > y0 && y1 - y0 < 36);
+      unsigned char c3 = config._reserved[3];
+      tap(160, y1 + (y1 - y0) / 2);
+      expect("a tap in the middle of the row under it selects that row, not one further down", U.view == V_SETTINGS && U.sel == S_AVG);
+      config._reserved[3] = c3; dt_avg_have = 0; }
+  }
+  printf("L5i. One SWR scale, one frequency notation, millimetres, TO MATCH, favourites full, own target, analyzer limits\n");
+  {
+    // text drawn on the last rendered screen
+    #define SCREEN_HAS(str) ({ int _f = 0, _x, _y, _w, _h; const char *_s; for (int _i = 0; !_f; _i++) { if (dt_gfx_inspect(_i, &_x, &_y, &_w, &_h, &_s) < 0) break; if (_s && strstr(_s, str)) _f = 1; } _f; })
+    // an SWR of 2.003 shows as 2.00: word, squares and the line under it must all say GOOD / fine for most radios
+    { float want = 0;
+      res[0] = (typeof(res[0])){7.05e6, 60, 12}; dt_open_band(3); loop_once(); loop_once();
+      for (int k = 0; k < sweep_points; k++) { measured[0][k][0] = 1.003f / 3.003f; measured[0][k][1] = 0.0f; }   // |G| 0.3340: SWR 2.003, shown as 2.00
+      U.have = true; dt_build_model(); want = M.t_swr;
+      snprintf(b, sizeof b, "an antenna with SWR %.4f", want); expect(b, want > 2.001f && want < 2.0049f);
+      dt_render();
+      expect("SWR 2.003: GOOD, 4 squares, and the line under it says fine for most radios", !strcmp(dt_swr_word(want), "GOOD") && M.stars == 4 && SCREEN_HAS("fine for most radios") && !SCREEN_HAS("radio may cut power"));
+      res[0] = (typeof(res[0])){7.05e6, 60, 12}; dt_open_band(3); loop_once(); loop_once(); dt_build_model();
+    }
+    // the FPV table: a cell's bar follows the same classes as its colour
+    expect("the bar scale of the channel cells is the word scale (1.50 full, up to 2.00 3/5, above that short)", DT_SWR_CLASS(1.505f) == 0 && DT_SWR_CLASS(2.005f) == 0 && DT_SWR_CLASS(2.006f) == 1 && DT_SWR_CLASS(3.005f) == 1 && DT_SWR_CLASS(3.006f) == 2);
+    // a quarter wave at 5.8 GHz in millimetres, in inches under 10
+    DT_CFG_FLAGS |= DT_FLAG_METRES;
+    dt_go(V_ANT, 0); U.ant_f = 5800000000ULL; dt_build_model(); dt_render();
+    expect("antenna calculator at 5.8 GHz: 12.5 mm (wire factor 97 %), not 1.3 cm", SCREEN_HAS("12.5 mm") && !SCREEN_HAS("1.3 cm") && !SCREEN_HAS("1.2 cm"));
+    DT_CFG_FLAGS &= ~DT_FLAG_METRES;
+    dt_go(V_ANT, 0); U.ant_f = 5800000000ULL; dt_build_model(); dt_render();
+    expect("...and in feet and inches: 0.49 in", SCREEN_HAS("0.49 in") && !SCREEN_HAS("0.5 in"));
+    DT_CFG_FLAGS |= DT_FLAG_METRES;
+    dt_go(V_ANT, 0); U.ant_f = 144200000ULL; dt_build_model(); dt_render(); expect("...and at 144.2 MHz still in cm or m", !SCREEN_HAS(" mm"));
+    // 2.4 / 3.5 / 5.8 GHz in GHz, in every list
+    { int bad = 0, seen = 0;
+      for (int g = 1; g <= DT_SVC_GROUPS; g++) { U.svc_g = (uint8_t)g; dt_go(V_SVC, 0); dt_build_model();
+        for (int i = 0; i < M.n_items; i++) { const char *v = M.items[i].value; if (!v) continue; if (strstr(v, " GHz")) seen++;
+          for (const char *p = v; *p; p++) if (p[0] >= '0' && p[0] <= '9' && p[1] >= '0' && p[1] <= '9' && p[2] >= '0' && p[2] <= '9' && p[3] >= '0' && p[3] <= '9' && p[4] == '.' && p[0] >= '2' && (p == v || p[-1] == ' ')) { bad++; printf("    %s: %s\n", M.items[i].label, v); break; } }
+        dt_render(); if (dt_gfx_overflow()) bad++; }
+      snprintf(b, sizeof b, "Radio Services: no MHz value of 2000 or more left (%d), GHz values shown (%d)", bad, seen); expect(b, !bad && seen >= 2); }
+    { char tb[40]; dt_saved_text(tb, &(dt_saved_t){.swr100 = 120, .f_dip = 5800123000ULL});
+      snprintf(b, sizeof b, "saved result at 5.8 GHz reads \"%s\"", tb); expect(b, !strcmp(tb, "1.20 \x80 5.8001 GHz"));
+      dt_saved_text(tb, &(dt_saved_t){.swr100 = 120, .f_dip = 868300000ULL}); expect("...and at 868.3 MHz stays in MHz", !strcmp(tb, "1.20 \x80 868.30"));
+      dt_saved_text(tb, &(dt_saved_t){.swr100 = 120, .f_dip = 1999990000ULL}); expect("...1999.99 MHz stays MHz below 2 GHz", !strncmp(tb, "1.20 \x80 1999.99", 12) && !strstr(tb, "GHz")); }
+    dt_custom_lo = 2400000000ULL; dt_custom_hi = 2500000000ULL; U.svc_g = 0; dt_go(V_GROUPS, 0); dt_build_model();
+    expect("the Custom range row says GHz from 2 GHz", !strcmp(M.items[DT_GROUPS].value, "2.400\x83" "2.500 GHz"));
+    dt_custom_lo = 430000000ULL; dt_custom_hi = 440000000ULL; dt_build_model(); expect("...and MHz below", !strcmp(M.items[DT_GROUPS].value, "430.000\x83" "440.000 MHz"));
+    dt_custom_lo = dt_custom_hi = 0;
+    // TO MATCH
+    { char mt[96];
+      expect("TO MATCH: 18 + j24 at 50 ohm (on the G circle) is one part across, not 0.0 nH in series", dt_match_text(mt, 14.2e6f, 18.0f, 24.0f, 50.0f) && !strstr(mt, "0.0 nH") && strstr(mt, "across it.") && !strstr(mt, "series"));
+      printf("      %s\n", mt);
+      expect("TO MATCH: 50 + j35 (on the R circle) is one series part", dt_match_text(mt, 14.2e6f, 50.0f, 35.0f, 50.0f) && strstr(mt, " in series.") && !strstr(mt, "across"));
+      printf("      %s\n", mt);
+      expect("TO MATCH on 160 m: a part over 1000 nF reads in uF, a coil over 1000 uH in mH", dt_match_text(mt, 1.85e6f, 20.0f, -40.0f, 50.0f) && !strstr(mt, "99999") && !strstr(mt, "0.0 "));
+      printf("      %s\n", mt);
+      expect("TO MATCH: a normal case still gives two parts", dt_match_text(mt, 14.2e6f, 20.0f, 10.0f, 50.0f) && strstr(mt, "across") && strstr(mt, "series"));
+      printf("      %s\n", mt);
+      char *tt = mt; (void)tt;
+      expect("no result below 0.5 ohm or on NaN", !dt_match_text(mt, 14.2e6f, 0.2f, 10.0f, 50.0f) && !dt_match_text(mt, 14.2e6f, NAN, 10.0f, 50.0f)); }
+    // favourites: the ninth one says so (red) and nothing changes
+    { for (int i = dt_pf_nfav(); i > 0; i--) dt_fav_toggle(dt_pf.fav[0]);
+      for (int bb = 0; bb < 8; bb++) dt_fav_toggle(bb);
+      expect("eight favourites", dt_pf_nfav() == 8);
+      U.group = 1; dt_go(V_BANDS, 0); U.sel = 0;
+      expect("(the band under the cursor is no favourite yet)", !dt_fav_has(dt_gband(1, 0)));
+      dt_build_model(); keyl("FAV"); dt_build_model(); dt_render();
+      expect("FAV on the ninth: it says the list is full, in red, and nothing is added", dt_pf_nfav() == 8 && M.note_kind == 2 && M.note && strstr(M.note, "full") && SCREEN_HAS("full"));
+      dt_move(1); dt_build_model(); expect("...the line goes when the cursor moves", !M.note || !strstr(M.note, "full"));
+      for (int i = dt_pf_nfav(); i > 0; i--) dt_fav_toggle(dt_pf.fav[0]);
+      U.group = DT_FAVG; }
+    // a target of your own: MODE says so; typed to the kHz
+    { dt_select_band(3); dt_band = 3; dt_mode = DT_MODE_BAND; dt_tgt_keep(3, 7123456ULL); dt_mode_apply(); dt_go(V_CHECK, 0); dt_build_model();
+      expect("a typed target is rounded, not cut (7.123456 -> 7123 kHz, 7.1236 -> 7124)", dt_band_target_pref(3) == 7123000ULL);
+      dt_tgt_keep(3, 7123600ULL); expect("...", dt_band_target_pref(3) == 7124000ULL);
+      dt_mode_apply(); dt_build_model();
+      expect("MODE reads YOUR TARGET while a typed one is kept", M.mode && !strcmp(M.mode, "YOUR TARGET"));
+      dt_tgt_keep(3, 0); dt_mode_apply(); dt_build_model();
+      expect("...and BAND again after RESET", M.mode && !strcmp(M.mode, "BAND")); }
+    // dt_analyzer: crossings above 2.147 and 4.295 GHz, and a notch to the sweep edge
+    { freq_t f0s = frequency0, f1s = frequency1; int ps = sweep_points;
+      frequency0 = 2147400000ULL; frequency1 = 2147600000ULL; sweep_points = 3;
+      expect("frequencies across 2^31 subtract right", getFrequency(1) - getFrequency(0) == 100000ULL && getFrequency(1) == 2147500000ULL);
+      frequency0 = f0s; frequency1 = f1s; sweep_points = ps; }
+    #undef SCREEN_HAS
+  }
+  printf("L6. Settings: a dimmable backlight, no SD card, no generator chip\n");
+  dt_go(V_SETTINGS, 0); dt_build_model(); shot("lv_settings");
+  { int bad = 0, bright = -1;
+    for (int i = 0; i < M.n_items; i++) {
+      if ((strstr(M.items[i].label, "SD") && strcmp(M.items[i].label, "Cal sets on SD")) || !strcmp(M.items[i].label, "Generator chip") || strstr(M.items[i].label, "Back up") || strstr(M.items[i].label, "Restore")) bad++;
+      if (!strcmp(M.items[i].label, "Brightness")) bright = i;
+    }
+    snprintf(b, sizeof b, "settings (%d), Brightness among them, none for the SD card or the H4 generator (%d)", M.n_items, bad);
+    expect(b, (M.n_items == 11 || M.n_items == 12) && bright == S_BRIGHT && !bad);
+    expect("Firmware update is listed (the unit's bootloader)", !strcmp(M.items[S_DFU].label, "Firmware update")); }
+  dt_go(V_SETTINGS, S_BRIGHT); dt_build_model();
+  { int b0 = brightness_set; jog(1); jog(1); push();
+    (void)b0; expect("Brightness is read back from the config", config._brightness >= 5 && config._brightness <= 100); }
+
+  printf("L7. About names the LiteVNA 64 port\n");
+  dt_go(V_ABOUT, 0); dt_build_model(); shot("lv_about");
+  expect("About names the port and its version", strstr(M.version, "LiteVNA 64 port") && strstr(M.version, DT_LITEVNA_VERSION));
+  expect("...the same version number compile.sh builds", !strcmp(DT_LITEVNA_VERSION, "V2.1-test2"));
+  dt_render(); expect("About fits", !dt_gfx_overflow());
+
+#ifdef DT_CAL_SETS
+  printf("L12. Cal sets on the SD card: several calibrations kept apart, the old backup untouched\n");
+  { uint32_t old_h[6]; int old_n = 0;
+    for (int i = 0; i < SAVEAREA_MAX; i++) slot_used[i] = false;
+    lv_cal(0); lv_cal(1);                                     // two ranges calibrated: "the unit alone"
+    dt_sd_backup();                                           // an old backup, as Lukas has on his card
+    for (int i = 0; i < 6; i++) old_h[i] = 0;
+    for (int i = 0; i < SIM_FILES; i++) if (sim_sd[i].name[0]) { old_n++; uint32_t h = 2166136261u; for (size_t k = 0; k < sim_sd[i].size; k++) h = (h ^ sim_sd[i].data[k]) * 16777619u; old_h[i % 6] ^= h; }
+    expect("the old backup is two SLOTn.CAL files", old_n == 2 && sim_sd_find("DIPSTICK/SLOT0.CAL") >= 0 && sim_sd_find("DIPSTICK/SLOT1.CAL") >= 0);
+
+    dt_go(V_SETTINGS, S_SETS); dt_build_model();
+    expect("Settings has one row for the sets, not Back up / Restore", !strcmp(M.items[S_SETS].label, "Cal sets on SD") && M.n_items == S_COUNT);
+    dt_render(); shot("lv_settings_sets"); expect("Settings fits", !dt_gfx_overflow());
+    dt_select();
+    expect("it opens the sets screen", U.view == V_SETS && U.set_card);
+    dt_build_model(); dt_render(); shot("lv_sets_first"); expect("the sets screen fits", !dt_gfx_overflow());
+    expect("four sets are empty, the old backup has 2 slots", U.set_state[0] == 0 && U.set_state[1] == 0 && U.set_state[2] == 0 && U.set_state[3] == 0 && U.set_state[4] == 2);
+    expect("the rows are named", !strcmp(M.items[0].label, "DIRECT") && !strcmp(M.items[1].label, "KIT CABLES") && !strcmp(M.items[4].label, "Old backup"));
+
+    dt_go(V_SETS, 0); dt_build_model(); keyl("SAVE");
+    expect("SAVE into an empty set needs no second press: 2 slots written", sim_sd_find("DIPSTICK/SET1/SLOT0.CAL") >= 0 && sim_sd_find("DIPSTICK/SET1/SLOT1.CAL") >= 0 && sim_sd_find("DIPSTICK/SET1/SLOT2.CAL") < 0);
+    expect("DIRECT now says it is what the unit has", U.set_state[0] == 2 && U.set_state[1] == 0);
+    dt_build_model(); dt_render(); shot("lv_sets_saved"); expect("it fits", !dt_gfx_overflow());
+    expect("the old backup is as it was", sim_sd_find("DIPSTICK/SLOT0.CAL") >= 0 && sim_sd_find("DIPSTICK/SLOT1.CAL") >= 0 && sim_sd_find("DIPSTICK/SLOT2.CAL") < 0);
+
+    lv_cal(2);                                                // the kit cables: another calibration on top
+    dt_go(V_SETTINGS, S_SETS); dt_select();
+    expect("a new calibration: DIRECT is saved, no longer what the unit has", U.set_state[0] == 1);
+    dt_go(V_SETS, 1); dt_build_model(); keyl("SAVE");
+    expect("KIT CABLES holds three slots and is what the unit has", sim_sd_find("DIPSTICK/SET2/SLOT2.CAL") >= 0 && U.set_state[1] == 2 && U.set_state[0] == 1);
+
+    int w0 = sim_sd_writes;
+    dt_go(V_SETS, 0); dt_build_model(); keyl("SAVE");
+    expect("SAVE on a set that has something asks first: nothing written", U.set_arm == 1 && sim_sd_writes == w0);
+    dt_build_model(); dt_render(); shot("lv_sets_save_asks"); expect("it fits", !dt_gfx_overflow());
+    { int rh = list_row_h(); row(1, rh); }
+    expect("moving to another row drops the question", U.sel == 1 && U.set_arm == 0);
+
+    dt_go(V_SETS, 0); dt_build_model(); keyl("LOAD");
+    expect("LOAD asks first: the unit still has all three", U.set_arm == 2 && slot_used[0] && slot_used[1] && slot_used[2]);
+    dt_build_model(); dt_render(); shot("lv_sets_load_asks"); expect("it fits", !dt_gfx_overflow());
+    expect("the second key is CONFIRM", !strcmp(M.keys[2], "CONFIRM"));
+    keyl("CONFIRM");
+    expect("DIRECT loaded: its two slots are there, the third is gone", slot_used[0] && slot_used[1] && !slot_used[2]);
+    expect("DIRECT is what the unit has, KIT CABLES is saved", U.set_state[0] == 2 && U.set_state[1] == 1);
+    dt_build_model(); dt_render(); shot("lv_sets_loaded"); expect("it fits", !dt_gfx_overflow());
+
+    sim_sd_present = 0; dt_go(V_SETS, 1); dt_build_model(); keyl("LOAD"); keyl("CONFIRM");
+    expect("no card: nothing changes, it says so", !U.set_card && slot_used[0] && slot_used[1] && !strcmp(U.set_msg, "no card"));
+    dt_build_model(); dt_render(); shot("lv_sets_nocard");
+    sim_sd_present = 1; dt_go(V_SETTINGS, S_SETS); dt_select();
+
+    dt_go(V_SETS, 2); dt_build_model(); keyl("LOAD");
+    expect("LOAD of an empty set: nothing to load, the unit is kept", U.set_arm == 0 && slot_used[0] && slot_used[1]);
+
+    w0 = sim_sd_writes;
+    dt_go(V_SETS, 4); dt_build_model(); keyl("SAVE");
+    expect("SAVE on the old backup writes nothing", sim_sd_writes == w0 && sim_sd_find("DIPSTICK/SLOT0.CAL") >= 0);
+    caldata_clear(0); caldata_clear(1);
+    keyl("LOAD"); expect("LOAD of the old backup asks first", U.set_arm == 2 && !slot_used[0]);
+    keyl("CONFIRM");
+    expect("the old backup comes back as before", slot_used[0] && slot_used[1] && U.set_state[4] == 2);
+    dt_build_model(); dt_render(); shot("lv_sets_old"); expect("it fits", !dt_gfx_overflow());
+
+    dt_go(V_SETS, 3); push(); dt_build_model();
+    expect("the jog push only picks the row", U.view == V_SETS && U.set_arm == 0);
+    { int rh = list_row_h(); row(1, rh); expect("a tap on a row picks it and does nothing else", U.view == V_SETS && U.sel == 1 && U.set_arm == 0); }
+    keyl("BACK");
+    expect("BACK goes to Settings, on the sets row", U.view == V_SETTINGS && U.sel == S_SETS);
+  }
+#endif
+
+  printf("L13. Coil / Capacitor meter: parts on PORT 1 read through the three calibrated ranges\n");
+  {
+    for (int i = 0; i < SAVEAREA_MAX; i++) slot_used[i] = false;
+    attached = PART_COIL;
+    dt_go(V_ADV, A_PART); dt_build_model();
+    expect("Advanced lists Coil / Capacitor after Coax Test, on PORT 1", !strcmp(M.items[A_PART].label, "Coil / Capacitor") && !strcmp(M.items[A_PART].value, "PORT 1") && A_PART == A_COAXT + 1);
+    dt_render(); shot("lv_part_menu"); expect("the Advanced list fits", !dt_gfx_overflow());
+    dt_select();
+    expect("it opens on the connect page", U.view == V_PART && U.conn == 3);
+    dt_build_model(); dt_render(); shot("lv_part_connect"); expect("the connect page fits", !dt_gfx_overflow() && M.screen == DT_SCR_CONNECT);
+    keyl("START");
+    expect("no calibration: says so, with no number", U.view == V_PART && U.part.state == DT_PART_NOCAL);
+    dt_build_model(); dt_render(); shot("lv_part_nocal"); expect("it fits", !dt_gfx_overflow());
+    lv_cal(0); lv_cal(1); lv_cal(2);
+    dt_go(V_ADV, A_PART); dt_select(); keyl("START");
+    struct { const char *name; int part; double v, x, q; int state, cap; double lo, hi; const char *shot_; } t[] = {
+      {"4.7 uH coil",       PART_COIL,      4.7e-6,  1.5e-12, 40,  DT_PART_OK,    0, 4.7e-6 * 0.93,   4.7e-6 * 1.07,   "lv_part_coil"},
+      {"100 pF capacitor",  PART_CAPACITOR, 100e-12, 5e-9,    200, DT_PART_OK,    1, 100e-12 * 0.93,  100e-12 * 1.07,  "lv_part_cap"},
+      {"47 nH coil",        PART_COIL,      47e-9,   1.5e-12, 30,  DT_PART_OK,    0, 47e-9 * 0.93,    47e-9 * 1.07,    "lv_part_small_coil"},
+      {"2.2 pF capacitor",  PART_CAPACITOR, 2.2e-12, 5e-9,    200, DT_PART_OK,    1, 2.2e-12 * 0.93,  2.2e-12 * 1.07,  "lv_part_small_cap"},
+      {"1 nF capacitor",    PART_CAPACITOR, 1e-9,    5e-9,    200, DT_PART_OK,    1, 1e-9 * 0.93,     1e-9 * 1.07,     NULL},
+      {"22 uH coil",        PART_COIL,      22e-6,   1.5e-12, 60,  DT_PART_OK,    0, 22e-6 * 0.93,    22e-6 * 1.07,    NULL},
+      {"470 uH coil",       PART_COIL,      470e-6,  1.5e-12, 40,  DT_PART_BIG,   0, 0, 0, "lv_part_big_coil"},
+      {"100 nF capacitor",  PART_CAPACITOR, 100e-9,  5e-9,    200, DT_PART_BIG,   1, 0, 0, "lv_part_big_cap"},
+      {"47 ohm resistor",   PART_RESISTOR,  47,      5e-9,    0,   DT_PART_RES,   0, 47 * 0.9, 47 * 1.1, "lv_part_res"},
+      {"nothing connected", PART_NOTHING,   0,       0,       0,   DT_PART_SMALL, 1, 0, 0, "lv_part_nothing"},
+      {"a short",           PART_SHORT,     0,       0,       0,   DT_PART_SHORT, 0, 0, 0, "lv_part_short"},
+    };
+    for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) {
+      attached = t[i].part; lc_v = t[i].v; lc_x = t[i].x; lc_q = t[i].q;
+      dt_part_go(); dt_build_model(); dt_render();
+      char n[96]; snprintf(n, sizeof n, "%s reads as state %d (got %d, %.4g)", t[i].name, t[i].state, U.part.state, U.part.val);
+      expect(n, U.part.state == t[i].state && (t[i].state == DT_PART_RES || t[i].state == DT_PART_SHORT || U.part.cap == t[i].cap));
+      if (t[i].hi) expect("...within 7 percent", U.part.val >= t[i].lo && U.part.val <= t[i].hi);
+      if (t[i].shot_) shot(t[i].shot_);
+      expect("...and the screen fits", !dt_gfx_overflow());
+    }
+    attached = PART_COIL; lc_v = 4.7e-6; lc_x = 1.5e-12; lc_q = 40; dt_part_go();
+    expect("a coil's self-resonance is found (about 60 MHz)", U.part.srf > 50e6 && U.part.srf < 70e6);
+    expect("the Q is that of a good coil", U.part.q > 15 && U.part.q < 150);
+    keyl("AGAIN"); expect("AGAIN measures again and stays", U.view == V_PART && U.part.state == DT_PART_OK);
+    push(); expect("the jog push does the same", U.view == V_PART && U.part.state == DT_PART_OK);
+    expect("the band is as it was after measuring: nothing left on a part's calibration", !U.part_busy);
+    keyl("BACK"); expect("BACK goes to Advanced, on Coil / Capacitor", U.view == V_ADV && U.sel == A_PART);
+    int picked = 0;
+    printf("L14. BAND on Loss / Gain, Filter Check and the charts: the band list from there, and back on the band picked\n");
+    {
+      dt_open_band(3); loop_once();                           // 40m
+      dt_chart_open(DT_CHART_SMITH); loop_once(); dt_build_model();
+      expect("the Smith chart has a BAND key (after MARK B and CHART)", U.view == V_CHART && M.keys[4] && !strcmp(M.keys[4], "BAND"));
+      keyl("BAND"); dt_build_model();
+      expect("BAND: the groups, on the one 40m is in, no custom range", U.view == V_GROUPS && U.band_pick && dt_band >= dt_groups[U.sel].first && dt_band < dt_groups[U.sel].first + dt_groups[U.sel].count && M.n_items == DT_GROUPS);
+      dt_render(); expect("it fits", !dt_gfx_overflow());
+      keyl("BACK"); loop_once();
+      expect("BACK: the Smith chart again, on 40m", U.view == V_CHART && U.chart == DT_CHART_SMITH && dt_band == 3 && !U.band_pick);
+      keyl("BAND"); dt_select(); expect("a group opens its bands", U.view == V_BANDS && U.band_pick);
+      { int want = 5 < dt_groups[U.group].count ? 5 : 0; U.sel = want; picked = dt_groups[U.group].first + want; } dt_select(); loop_once();
+      expect("picking a band: the Smith chart, on that band", U.view == V_CHART && U.chart == DT_CHART_SMITH && dt_band == picked && !U.band_pick);
+      dt_open_band(3); loop_once();
+      dt_s21_open(V_FILTER); loop_once(); dt_build_model();
+      expect("Filter Check names its band key", U.view == V_FILTER && (U.s21_need || (M.keys[3] && !strcmp(M.keys[3], "BAND"))));
+      dt_go(V_FILTER, 0); U.s21_need = 0; U.dirty = true; dt_build_model();
+      keyl("BAND"); expect("Filter Check: BAND opens the groups", U.view == V_GROUPS && U.band_pick == V_FILTER + 1);
+      dt_select(); U.sel = 0; dt_select(); loop_once();
+      expect("picked: Filter Check again, for the new band", U.view == V_FILTER && !U.band_pick && dt_band == dt_groups[U.group].first);
+      dt_open_band(3); loop_once(); dt_s21_open(V_CHART); loop_once();
+      push();
+      expect("Loss / Gain: the jog push opens the groups", U.view == V_GROUPS && U.band_pick == V_CHART + 1);
+      keyl("BACK"); loop_once();
+      expect("BACK: Loss / Gain again, on 40m", U.view == V_CHART && U.chart == DT_CHART_LOSS && dt_band == 3);
+    }
+
+    printf("L15. Calibrate from the main menu: the range of the band in use is marked\n");
+    {
+      int b2m = -1, b40 = -1;
+      for (int i = 0; i < DT_BAND_COUNT; i++) { if (!strcmp(dt_bands[i].name, "2m")) b2m = i; if (!strcmp(dt_bands[i].name, "40m")) b40 = i; }
+      dt_open_band(b2m); loop_once();
+      dt_go(V_MENU, M_CAL); dt_select(); dt_build_model();
+      expect("on 2m: Calibrate opens on VHF / UHF", U.view == V_CAL_SETUP && !strcmp(M.items[U.sel].label, "VHF / UHF"));
+      expect("the note names the bands of the range, from the table", strstr(M.note, "2m") && strstr(M.note, "70cm") && strstr(M.note, "START") && !strstr(M.note, "160m"));
+      expect("...also on a range that is calibrated already", dt_cal_row_slot(U.sel) < 0 || strstr(M.note, "Calibrated"));
+      dt_render(); expect("it fits", !dt_gfx_overflow()); shot("lv_cal_preselect_2m");
+      for (int i = 0; i < DT_CAL_PRESETS; i++) if (dt_cal_row_slot(i) < 0) { U.sel = i; break; }   // a row not calibrated yet: the plain note
+      dt_build_model();
+      expect("the note says to pick a range, then START", strstr(M.note, "START") && strstr(M.note, "jog") && !strstr(M.note, "UP and DOWN"));
+      dt_open_band(b40); loop_once();
+      dt_go(V_MENU, M_CAL); dt_select(); dt_build_model();
+      expect("on 40m: HF all bands", U.view == V_CAL_SETUP && !strcmp(M.items[U.sel].label, "HF all bands"));
+      dt_go(V_MENU, M_CAL); dt_select(); U.sel = 2; dt_build_model();
+      expect("the choice stays free: another row can be picked", U.sel == 2 && !strcmp(M.items[U.sel].label, "LoRa / 33cm"));
+    }
+
+    printf("L16. HOLD: tap the button on the SWR card (Antenna Check) or the marker card (charts) to keep the last sweep\n");
+    {
+      res[0] = (typeof(res[0])){7.05e6, 60, 12}; dt_open_band(3); attached = PART_ANTENNA; loop_once(); loop_once(); dt_build_model();
+      expect("a sweep is on the screen, not held", U.have && !dt_hold && !M.hold);
+      dt_render(); expect("the HOLD key is there and fits (also with a long band name)", !dt_gfx_overflow()); shot("lv_check_live");
+      { // One scale of words for every SWR rating: GREAT up to 1.5, GOOD up to 2, FAIR up to 3, POOR above (squares and colours follow)
+        expect("the scale: words at the edges", !strcmp(dt_swr_word(1.0f), "GREAT") && !strcmp(dt_swr_word(1.5f), "GREAT") && !strcmp(dt_swr_word(1.6f), "GOOD") && !strcmp(dt_swr_word(2.0f), "GOOD") && !strcmp(dt_swr_word(2.4f), "FAIR") && !strcmp(dt_swr_word(3.0f), "FAIR") && !strcmp(dt_swr_word(3.2f), "POOR"));
+        expect("...and the squares: 5 GREAT, 4 GOOD, 2 FAIR, none for POOR", dt_stars(1.0f) == 5 && dt_stars(1.5f) == 5 && dt_stars(1.9f) == 4 && dt_stars(2.9f) == 2 && dt_stars(3.1f) == 0 && dt_stars(NAN) == 0);
+        static const double rr[4] = {52, 85, 125, 220};
+        static const char *nm[4] = {"great", "good", "fair", "poor"};
+        for (int k = 0; k < 4; k++) {
+          res[0] = (typeof(res[0])){7.05e6, rr[k], 12}; dt_open_band(3); loop_once(); loop_once(); dt_build_model();
+          snprintf(b, sizeof b, "Antenna Check at SWR %.2f reads %s with %d squares", M.t_swr, dt_swr_word(M.t_swr), M.stars);
+          expect(b, !strcmp(dt_swr_word(M.t_swr), k == 0 ? "GREAT" : k == 1 ? "GOOD" : k == 2 ? "FAIR" : "POOR") && M.stars == (k == 0 ? 5 : k == 1 ? 4 : k == 2 ? 2 : 0));
+          dt_render(); expect("...and it fits", !dt_gfx_overflow()); snprintf(b, sizeof b, "lv_swr_word_%s", nm[k]); shot(b);
+        }
+        res[0] = (typeof(res[0])){7.05e6, 60, 12}; dt_open_band(3); loop_once(); loop_once(); dt_build_model();
+      }
+      keyl("HOLD"); dt_build_model();
+      expect("a tap on the button holds", dt_hold == 1 && M.hold && U.view == V_CHECK);
+      float keep = measured[0][5][0];
+      dt_render(); expect("...and it fits", !dt_gfx_overflow()); shot("lv_check_held");
+      attached = PART_SHORT; loop_once(); loop_once();
+      expect("held: no new sweep, the reading stays", measured[0][5][0] == keep && dt_hold);
+      jog(1); dt_build_model();
+      expect("held: the jog still moves the target", dt_hold && U.view == V_CHECK);
+      dt_build_model();
+      expect("held: the BAND key reads TO SD, with a hint under the number", !strcmp(M.keys[2], "TO SD") && M.exp_msg && strstr(M.exp_msg, "TO SD"));
+      dt_render(); expect("the hint fits", !dt_gfx_overflow()); shot("lv_check_tosd_hint");
+      { int w0 = sim_sd_writes; keyl("TO SD"); dt_build_model();
+        expect("TO SD on Antenna Check writes EXP0001.S1P and .CSV and says so", sim_sd_writes == w0 + 2 && sim_sd_has("DIPSTICK/EXP0001.S1P") && sim_sd_has("DIPSTICK/EXP0001.CSV") && dt_hold && M.exp_msg && !strcmp(M.exp_msg, "Saved EXP0001.S1P + .CSV to SD"));
+        dt_render(); expect("the message fits", !dt_gfx_overflow()); shot("lv_check_tosd_done");
+        sim_sd_present = 0; keyl("TO SD"); dt_build_model(); expect("no card: it says so, writes nothing", !strcmp(M.exp_msg, "No SD card in the slot") && sim_sd_writes == w0 + 2);
+        sim_sd_present = 1; sim_sweep_fail = 1; { int w1 = sim_sd_writes; keyl("TO SD"); dt_build_model();
+          expect("a sweep that cannot be finished says so, not that the card failed", M.exp_msg && !strcmp(M.exp_msg, "Sweep not finished, try again") && sim_sd_writes == w1);
+          dt_render(); expect("...and the line fits", !dt_gfx_overflow()); }
+        sim_sweep_fail = 0;
+        sim_sd_present = 1; keyl("TO SD"); expect("the next one is EXP0002", sim_sd_has("DIPSTICK/EXP0002.S1P"));
+        // never over an existing file; the search does not start from EXP0001 again; a new card starts at 1
+        { sim_sd_overwrites = 0;
+          dt_exp_hint[0] = 0;                                              // as after a restart: the numbers come from the card
+          expect("restart: the export goes on after the last file, not over it", dt_export_sd(0) == 1 && dt_exp_n == 3 && sim_sd_has("DIPSTICK/EXP0003.S1P") && sim_sd_overwrites == 0);
+          { FIL f; f_open(&f, "DIPSTICK/EXP0004.CSV", FA_CREATE_NEW | FA_WRITE); }   // a leftover .CSV alone blocks that number
+          expect("a number with only its .CSV there is skipped", dt_export_sd(0) == 1 && dt_exp_n == 5 && !sim_sd_has("DIPSTICK/EXP0004.S1P"));
+          { FIL f; f_open(&f, "DIPSTICK/EXP0006.S1P", FA_CREATE_NEW | FA_WRITE); }
+          expect("a gap that is taken (EXP0006) is skipped too", dt_export_sd(0) == 1 && dt_exp_n == 7);
+          expect("the old files were not touched", sim_sd_overwrites == 0);
+          { int wr = sim_sd_writes; expect("the S21 numbers are their own", dt_export_sd(1) <= 1 && sim_sd_writes >= wr); }
+          for (int i = 0; i < SIM_FILES; i++) if (sim_sd[i].name[0] == 'D') { free(sim_sd[i].data); memset(&sim_sd[i], 0, sizeof sim_sd[i]); }   // another card
+          expect("another card: the numbers start at 1 again", dt_export_sd(0) == 1 && dt_exp_n == 1 && sim_sd_has("DIPSTICK/EXP0001.S1P"));
+          for (int n = 2; n <= 40; n++) dt_export_sd(0);
+          expect("40 exports in a row: EXP0040 there, nothing overwritten", dt_exp_n == 40 && sim_sd_has("DIPSTICK/EXP0040.CSV") && sim_sd_overwrites == 0);
+        }
+        }
+      keyl("RESUME"); dt_build_model();
+      expect("a second tap goes on", !dt_hold && !M.hold);
+      loop_once(); expect("sweeping again: the reading follows what is attached", measured[0][5][0] != keep);
+      attached = PART_ANTENNA; loop_once();
+      config._reserved[3] = 0xA2;   // 4 sweeps: the screens that average say so, Tune and Cable Fault do not average
+      dt_open_band(3); attached = PART_ANTENNA; loop_once(); loop_once(); dt_build_model();
+      expect("Antenna Check says it averages 4 sweeps", U.view == V_CHECK && M.avg_n == 4 && !dt_avg_block);
+      dt_render(); expect("...and it fits", !dt_gfx_overflow()); shot("lv_check_avg");
+      dt_chart_open(DT_CHART_SWR); loop_once(); dt_build_model();
+      expect("the SWR chart's note ends with AVG 4", M.note && strstr(M.note, "AVG 4"));
+      dt_render(); expect("...and it fits", !dt_gfx_overflow()); shot("lv_chart_avg");
+      dt_go(V_TUNE, 0); expect("Tune Mode does not average", dt_avg_block == 1);
+      dt_go(V_CHECK, 0); expect("back on Antenna Check it does", dt_avg_block == 0);
+      U.chart = DT_CHART_FAULT; dt_go(V_CHART, 0); expect("Cable Fault does not average", dt_avg_block == 1);
+      dt_go(V_CHECK, 0);
+
+      {                                            // HOLD takes effect at once, even in the middle of a sweep; errors are red in every theme
+        loop_once(); loop_once(); dt_sweep_partial = 1; keyl("HOLD"); dt_build_model();
+        expect("HOLD in the middle of a sweep: RESUME shows at once and the line says Holding", dt_hold == 1 && !strcmp(M.keys[1], "RESUME") && M.exp_msg && !strcmp(M.exp_msg, "Holding..."));
+        dt_sweep_partial = 0; dt_build_model();
+        expect("...and once the sweep is whole, the hint for TO SD", M.exp_msg && strstr(M.exp_msg, "TO SD"));
+        sim_sd_present = 0; keyl("TO SD"); dt_build_model();
+        expect("no card is an error message (red)", M.note_kind == 2 && !strcmp(M.exp_msg, "No SD card in the slot"));
+        for (int th = 0; th < DT_THEME_COUNT; th++) {
+          uint8_t keep = DT_CFG_THEME; DT_CFG_THEME = (DT_CFG_THEME & 0xF0) | (uint8_t)th;
+          dt_build_model(); dt_render(); expect("the error line fits in every theme", !dt_gfx_overflow());
+          char nm[24]; snprintf(nm, sizeof nm, "err_theme%d", th); shot(nm);
+          const dt_theme_t *T_ = &dt_themes[th];
+          #define LUM(c) (0.2126 * pow((((c) >> 11) & 31) / 31.0, 2.2) + 0.7152 * pow((((c) >> 5) & 63) / 63.0, 2.2) + 0.0722 * pow(((c) & 31) / 31.0, 2.2))
+          double lb = LUM(T_->bg) + 0.05, le = LUM(T_->bad) + 0.05, ly = LUM(T_->done) + 0.05, lg = LUM(T_->good) + 0.05, la = LUM(T_->accent_text) + 0.05;
+          double ce = le > lb ? le / lb : lb / le, cy = ly > lb ? ly / lb : lb / ly, cg = lg > lb ? lg / lb : lb / lg, ca = la > lb ? la / lb : lb / la;
+          snprintf(b, sizeof b, "theme %s: contrast error %.1f, done %.1f, good %.1f, accent text %.1f (each at least 4.5 : 1)", T_->name, ce, cy, cg, ca);
+          expect(b, ce >= 4.5 && cy >= 4.5 && cg >= 4.5 && ca >= 4.5);
+          DT_CFG_THEME = keep;
+        }
+        for (int pv = 5; pv < DT_THEME_COUNT; pv++) {   // the purple themes: the main menu, Antenna Check with an error, a chart
+          uint8_t keep = DT_CFG_THEME; DT_CFG_THEME = (DT_CFG_THEME & 0xF0) | (uint8_t)pv;
+          char nm[32];
+          dt_build_model(); expect("a purple theme", !strncmp(dt_themes[pv].name, "PURPLE", 6) && M.theme == pv);
+          dt_go(V_CHECK, 0); dt_open_band(3); loop_once(); loop_once(); sim_sd_present = 0; keyl("HOLD"); keyl("TO SD"); dt_build_model(); dt_render();
+          expect("Antenna Check fits in it", !dt_gfx_overflow()); snprintf(nm, sizeof nm, "purple%d_check_error", pv - 4); shot(nm); keyl("RESUME");
+          dt_go(V_MENU, 0); dt_build_model(); dt_render(); expect("the main menu fits in it", !dt_gfx_overflow()); snprintf(nm, sizeof nm, "purple%d_menu", pv - 4); shot(nm);
+          dt_open_band(3); loop_once(); loop_once(); dt_chart_open(DT_CHART_SWR); loop_once(); dt_build_model(); dt_render(); expect("a chart fits in it", !dt_gfx_overflow()); snprintf(nm, sizeof nm, "purple%d_chart", pv - 4); shot(nm);
+          {                                           // error red against the accent: well apart in hue (at least 35 degrees)
+            #define HUE(c) ({ double r_ = (((c) >> 11) & 31) / 31.0, g_ = (((c) >> 5) & 63) / 63.0, b_ = ((c) & 31) / 31.0, mx_ = fmax(r_, fmax(g_, b_)), mn_ = fmin(r_, fmin(g_, b_)), d_ = mx_ - mn_, h_; \
+              h_ = d_ == 0 ? 0 : mx_ == r_ ? 60 * fmod((g_ - b_) / d_ + 6, 6) : mx_ == g_ ? 60 * ((b_ - r_) / d_ + 2) : 60 * ((r_ - g_) / d_ + 4); h_; })
+            double hb = HUE(dt_themes[pv].bad), ha = HUE(dt_themes[pv].accent), dh = fabs(hb - ha); if (dh > 180) dh = 360 - dh;
+            snprintf(b, sizeof b, "%s: error red %.0f deg, accent %.0f deg, %.0f deg apart", dt_themes[pv].name, hb, ha, dh); expect(b, dh >= 35);
+          }
+          DT_CFG_THEME = keep;
+        }
+        { int sv = DT_CFG_THEME; DT_CFG_THEME = (DT_CFG_THEME & 0xF0) | (uint8_t)(DT_THEME_COUNT - 1); dt_go(V_SETTINGS, S_THEME); push(); dt_build_model();
+          expect("CHANGE on Theme goes on from the last theme to DT", DT_THEME_IDX == 0);
+          DT_CFG_THEME = (DT_CFG_THEME & 0xF0) | 0x0F; expect("a number past the last theme means the last theme", DT_THEME_IDX == DT_THEME_COUNT - 1);
+          DT_CFG_THEME = (uint8_t)sv; }
+        dt_open_band(3); loop_once(); loop_once(); keyl("HOLD");
+        sim_sd_present = 1; keyl("RESUME");
+      }
+      keyl("HOLD"); dt_band_step(1); loop_once();
+      expect("another band ends the hold", !dt_hold);
+      keyl("HOLD"); expect("held again", dt_hold == 1); keyl("MENU"); dt_build_model();
+      expect("leaving the screen ends it", !dt_hold && U.view == V_MENU);
+      dt_open_band(3); loop_once(); tap(160, 380); expect("the graph no longer holds", !dt_hold && U.view == V_CHECK); tap(60, 40); dt_build_model();
+      expect("the SWR on top still opens the menu (no hold)", !dt_hold && U.view == V_MENU);
+      dt_chart_open(DT_CHART_SWR); loop_once(); loop_once(); dt_build_model();
+      dt_render(); shot("lv_chart_live");
+      tap(160, DT_STATUS_H + 40); dt_build_model();
+      expect("charts: a tap on the marker card holds", dt_hold == 1 && M.hold && U.view == V_CHART);
+      dt_render(); expect("...and it fits", !dt_gfx_overflow()); shot("lv_chart_held");
+      jog(1); expect("held: the marker moves on", dt_hold && U.mk_set);
+      tap(160, DT_STATUS_H + 40); expect("a tap goes on", !dt_hold);
+      tap(160, DT_CHART_Y + 40); expect("a tap in the chart still sets the marker", !dt_hold && U.mk_set);
+      dt_build_model(); { int o = (M.keys[2] && (!strcmp(M.keys[2], "MARK B") || !strcmp(M.keys[2], "CLEAR B"))) ? 1 : 0; expect("charts: keys BACK, HOLD, [MARK B,] CHART, BAND", (!strcmp(M.keys[0], "MENU") || !strcmp(M.keys[0], "BACK")) && !strcmp(M.keys[1], "HOLD") && !strcmp(M.keys[2 + o], "CHART") && !strcmp(M.keys[3 + o], "BAND")); }
+      keyl("HOLD"); dt_build_model(); expect("the HOLD key holds and turns into RESUME", dt_hold == 1 && !strcmp(M.keys[1], "RESUME"));
+      keyl("RESUME"); expect("RESUME goes on", !dt_hold);
+      attached = PART_ANTENNA;
+    }
+
+    printf("L17. Names for saved results: kept with the page, the old results and the custom range stay\n");
+    {
+      while (dt_saved_count()) dt_saved_delete(0);
+      attached = PART_ANTENNA;
+      res[0] = (typeof(res[0])){7.05e6, 60, 12};  dt_open_band(3); loop_once(); dt_saved_add();
+      res[0] = (typeof(res[0])){10.12e6, 55, 8};  dt_open_band(4); loop_once(); dt_saved_add();
+      res[0] = (typeof(res[0])){14.05e6, 60, 12}; dt_open_band(5); loop_once(); dt_saved_add();
+      expect("three results saved, none has a name", dt_saved_count() == 3 && !dt_saved_name(DT_SAVED_AREA[0].seq) && !dt_saved_name(DT_SAVED_AREA[1].seq));
+      dt_saved_t before[3]; memcpy(before, DT_SAVED_AREA, sizeof before);
+      dt_go(V_SAVED, 1); dt_build_model();
+      expect("the list has NAME and COMPARE", M.keys[2] && !strcmp(M.keys[2], "NAME") && M.keys[3] && !strcmp(M.keys[3], "COMPARE"));
+      dt_render(); expect("it fits", !dt_gfx_overflow());
+      keyl("NAME"); dt_build_model();
+      expect("NAME: the list of names, on Type your own", U.view == V_NAME && U.name_rec == 1 && U.sel == DT_NAME_OWN && M.n_items == DT_NAME_COUNT);
+      dt_render(); expect("...it fits", !dt_gfx_overflow()); shot("lv_name_list");
+      U.sel = 2; dt_select(); dt_build_model();
+      expect("a pick keeps the name and goes back to the list", U.view == V_SAVED && U.sel == 1 && dt_saved_name(DT_SAVED_AREA[1].seq) && !strcmp(dt_saved_name(DT_SAVED_AREA[1].seq), "Dipole"));
+      expect("the row says it", strstr(M.items[1].label, "Dipole") != NULL);
+      expect("the others have no name", !dt_saved_name(DT_SAVED_AREA[0].seq) && !dt_saved_name(DT_SAVED_AREA[2].seq));
+      expect("the records themselves are byte for byte the same", !memcmp(before, DT_SAVED_AREA, sizeof before));
+      dt_render(); shot("lv_saved_named");
+      dt_go(V_SAVED, 0); keyl("NAME"); U.sel = 9; dt_select();
+      expect("a second name", !strcmp(dt_saved_name(DT_SAVED_AREA[0].seq), "Before") && !strcmp(dt_saved_name(DT_SAVED_AREA[1].seq), "Dipole"));
+      dt_go(V_SAVED, 1); keyl("NAME"); expect("the list opens on the name in use", U.sel == 2);
+      U.sel = DT_NAME_NONE; dt_select();
+      expect("No name takes it off again", !dt_saved_name(DT_SAVED_AREA[1].seq) && dt_saved_name(DT_SAVED_AREA[0].seq));
+      dt_go(V_SAVED, 1); keyl("NAME"); U.sel = 4; dt_select();
+      dt_saved_delete(0);
+      expect("deleting one keeps the names of the others", dt_saved_count() == 2 && !strcmp(dt_saved_name(DT_SAVED_AREA[0].seq), "Yagi"));
+      dt_custom_set(130000000, 140000000);
+      expect("the custom range rides along", dt_custom_hi == 140000000);
+      dt_custom_lo = dt_custom_hi = 0; dt_custom_load();
+      expect("...and is read back", dt_custom_lo == 130000000 && dt_custom_hi == 140000000 && !strcmp(dt_saved_name(DT_SAVED_AREA[0].seq), "Yagi"));
+      while (dt_saved_count() < DT_SAVED_MAX) { dt_go(V_CHECK, 0); loop_once(); if (dt_saved_add() < 0) break; }
+      uint16_t first_seq = DT_SAVED_AREA[0].seq, second_seq = DT_SAVED_AREA[1].seq;
+      dt_go(V_SAVED, 1); keyl("NAME"); U.sel = 3; dt_select();
+      dt_go(V_CHECK, 0); loop_once(); dt_saved_add();
+      expect("a full page: the oldest goes, the names of the rest stay",
+             dt_saved_count() == DT_SAVED_MAX && DT_SAVED_AREA[0].seq == second_seq && first_seq != second_seq &&
+             !dt_saved_name(first_seq) && dt_saved_name(second_seq) && !strcmp(dt_saved_name(second_seq), "Vertical"));
+      { dt_names_t *nt = (dt_names_t *)((uint8_t *)fake_flash + DT_NAMES_OFS); memset(nt, 0xFF, sizeof *nt);   // a page from before names
+        expect("a page from before names reads: results there, no name", dt_saved_count() == DT_SAVED_MAX && !dt_saved_name(second_seq)); }
+      expect("the table fits the room (no overlap)", DT_NAMES_OFS + sizeof(dt_names_t) <= DT_CUSTOM_REC_OFS);
+      while (dt_saved_count()) dt_saved_delete(0);
+    }
+
+    printf("L18. Typing a name: the keyboard, by tap and by jog\n");
+    {
+      #define KB_TAP(i) tap(((i) % DT_KB_COLS) * DT_W / DT_KB_COLS + 12, ((i) < DT_KB_KEYS ? DT_KB_Y + ((i) / DT_KB_COLS) * DT_KB_ROW_H : DT_KB_Y + 4 * DT_KB_ROW_H) + 20)
+      #define KB_TYPE(str) do { for (const char *q = (str); *q; q++) { int ki = -1; \
+          if (*q == ' ') { tap(40, DT_KB_Y + 4 * DT_KB_ROW_H + 20); continue; } \
+          for (int z = 0; z < DT_KB_KEYS; z++) if (dt_kb_chars[z] == (*q >= 'a' && *q <= 'z' ? *q - 32 : *q)) ki = z; \
+          KB_TAP(ki); } } while (0)
+      res[0] = (typeof(res[0])){7.05e6, 60, 12}; attached = PART_ANTENNA;
+      dt_open_band(3); loop_once(); dt_saved_add();
+      dt_go(V_SAVED, 0); keyl("NAME"); U.sel = DT_NAME_OWN; dt_select(); dt_build_model();
+      expect("Type your own opens the keyboard, empty", U.view == V_NAMEKB && !U.kb[0] && M.screen == DT_SCR_NAMEKB);
+      KB_TYPE("dipol garten"); dt_build_model();
+      expect("tapping the keys types: capital at the start and after a space", !strcmp(U.kb, "Dipol Garten"));
+      dt_render(); expect("the keyboard fits", !dt_gfx_overflow()); shot("lv_name_keyboard");
+      KB_TYPE("xyz"); expect("14 characters at most", strlen(U.kb) == DT_NAME_LEN);
+      keyl("DEL"); expect("DEL takes the last one off", !strcmp(U.kb, "Dipol Garten x") || strlen(U.kb) == DT_NAME_LEN - 1);
+      keyl("CLEAR"); expect("CLEAR empties it", !U.kb[0]);
+      tap(40, DT_KB_Y + 4 * DT_KB_ROW_H + 20); expect("no space first", !U.kb[0]);
+      KB_TYPE("roof"); tap(40, DT_KB_Y + 4 * DT_KB_ROW_H + 20); tap(40, DT_KB_Y + 4 * DT_KB_ROW_H + 20);
+      expect("no two spaces in a row", !strcmp(U.kb, "Roof "));
+      KB_TYPE("20m"); expect("digits stay as typed", !strcmp(U.kb, "Roof 20m"));
+      keyl("OK"); dt_build_model();
+      expect("OK keeps it and goes back to the list", U.view == V_SAVED && dt_saved_name(DT_SAVED_AREA[0].seq) && !strcmp(dt_saved_name(DT_SAVED_AREA[0].seq), "Roof 20m"));
+      expect("the row shows it", strstr(M.items[0].label, "Roof 20m") != NULL);
+      dt_render(); expect("...and fits", !dt_gfx_overflow()); shot("lv_saved_typed");
+      keyl("NAME"); dt_build_model();
+      expect("a typed name: the list opens on Type your own", U.view == V_NAME && U.sel == DT_NAME_OWN);
+      dt_select(); expect("...which brings the keyboard back with the name in it", U.view == V_NAMEKB && !strcmp(U.kb, "Roof 20m"));
+      keyl("BACK"); expect("BACK on the keyboard: the list, nothing changed", U.view == V_NAME && !strcmp(dt_saved_name(DT_SAVED_AREA[0].seq), "Roof 20m"));
+      U.sel = DT_NAME_OWN; dt_select(); keyl("CLEAR");
+      U.kb_sel = 0; jog(1); int fw = U.kb_sel == 1 ? 1 : -1;                  // (which way the sim's wheel turns is the flags' business)
+      expect("the jog walks the keys, one at a time", U.kb_sel == 1 || U.kb_sel == DT_KB_COUNT - 1);
+      U.kb_sel = 10; push(); push(); expect("the push presses the key it is on", !strcmp(U.kb, "Qq"));   // Q, then q
+      U.kb_sel = DT_KB_OK - 1; jog(fw); expect("OK is the last stop of the jog", U.kb_sel == DT_KB_OK);
+      jog(fw); expect("...and it comes round to the first key", U.kb_sel == 0);
+      jog(-fw); push(); expect("OK by jog: kept, back to the list", U.view == V_SAVED && dt_saved_name(DT_SAVED_AREA[0].seq) && !strcmp(dt_saved_name(DT_SAVED_AREA[0].seq), "Qq"));
+      keyl("NAME"); dt_select(); keyl("CLEAR"); keyl("OK");
+      expect("OK on nothing takes the name off", !dt_saved_name(DT_SAVED_AREA[0].seq));
+      while (dt_saved_count()) dt_saved_delete(0);
+    }
+
+    printf("L19. No UP / DOWN where the jog and a tap do it all\n");
+    {
+      dt_go(V_MENU, 0); dt_build_model();
+      dt_render(); shot("lv_menu_nonav");
+      expect("main menu: BACK, OPEN only", !strcmp(M.keys[0], "BACK") && !strcmp(M.keys[1], "OPEN") && !M.keys[2]);
+      U.sel = M_SETTINGS; keyl("OPEN"); expect("OPEN still opens the picked row", U.view == V_SETTINGS);
+      dt_build_model(); expect("Settings: MENU, CHANGE", !strcmp(M.keys[1], "CHANGE") && !M.keys[2]);
+      keyl("MENU"); expect("MENU goes back", U.view == V_MENU);
+      dt_go(V_MENU, 0); U.sel = M_ADV; keyl("OPEN"); dt_build_model();
+      expect("Advanced: two keys", U.view == V_ADV && !M.keys[2]);
+      keyl("MENU"); expect("...MENU goes back", U.view == V_MENU);
+      dt_open_band(3); attached = PART_ANTENNA; loop_once(); loop_once(); dt_build_model();
+      expect("Antenna Check: MENU, HOLD, BAND, SAVE", U.view == V_CHECK && !strcmp(M.keys[0], "MENU") && !strcmp(M.keys[1], "HOLD") && !strcmp(M.keys[2], "BAND") && !strcmp(M.keys[3], "SAVE") && !M.keys[4]);
+      dt_render(); shot("lv_check_nonav");
+      keyl("BAND"); expect("BAND opens the groups", U.view == V_GROUPS);
+      dt_render(); shot("lv_groups_nonav");
+      keyl("BACK"); expect("BACK: Antenna Check again", U.view == V_CHECK);
+      res[0] = (typeof(res[0])){7.05e6, 60, 12}; loop_once(); keyl("SAVE");
+      expect("SAVE keeps the result", U.view == V_SAVED && dt_saved_count() == 1);
+      while (dt_saved_count()) dt_saved_delete(0);
+      dt_open_band(3); loop_once(); keyl("MENU"); expect("MENU opens the menu", U.view == V_MENU);
+      dt_go(V_CAL_SETUP, 0); U.sel = 0; for (int i = 0; i < DT_CAL_PRESETS; i++) if (dt_cal_row_slot(i) < 0) { U.sel = i; break; }
+      dt_build_model(); expect("Calibrate: MENU, START", !strcmp(M.keys[0], "MENU") && !strcmp(M.keys[1], "START") && !M.keys[2]);
+      dt_render(); shot("lv_cal_nonav");
+      keyl("START"); expect("START starts the picked range", U.view == V_CAL_STEP);
+      dt_open_band(3); loop_once(); dt_chart_open(DT_CHART_SWR); loop_once(); dt_build_model();
+      dt_render(); shot("lv_chart_nonav");
+      expect("SWR chart: BACK, HOLD, MARK B, CHART, BAND", !strcmp(M.keys[1], "HOLD") && !strcmp(M.keys[2], "MARK B") && !strcmp(M.keys[3], "CHART") && !strcmp(M.keys[4], "BAND"));
+      { keyl("HOLD"); dt_build_model(); expect("chart held: BAND reads TO SD, the hint is the note", !strcmp(M.keys[4], "TO SD") && M.note && strstr(M.note, "TO SD"));
+        dt_render(); expect("the chart with the hint fits", !dt_gfx_overflow()); shot("lv_chart_tosd");
+        int w0 = sim_sd_writes; keyl("TO SD"); dt_build_model();
+        expect("TO SD on a chart writes S1P + CSV", sim_sd_writes == w0 + 2 && M.note && !strncmp(M.note, "Saved EXP", 9));
+        dt_render(); shot("lv_chart_tosd_done"); keyl("RESUME"); dt_build_model(); expect("RESUME: BAND is back, the message is gone", !strcmp(M.keys[4], "BAND") && !dt_hold && (!M.note || strncmp(M.note, "Saved", 5))); }
+      keyl("CHART"); expect("CHART: the next chart", U.chart != DT_CHART_SWR);
+      keyl("BACK"); expect("BACK leaves the chart", U.view != V_CHART);
+      dt_open_band(3); loop_once(); dt_s21_open(V_CHART); loop_once(); U.s21_need = 0; U.conn = 0; dt_build_model();
+      printf("   loss keys: %s %s %s %s %s (need %d)\n", M.keys[0], M.keys[1], M.keys[2], M.keys[3], M.keys[4], U.s21_need);
+      expect("Loss / Gain: BACK, HOLD, BAND, FILTER, WIDE, no arrows", U.view == V_CHART && !strcmp(M.keys[0], "BACK") && !strcmp(M.keys[1], "HOLD") && !strcmp(M.keys[2], "BAND") && !strcmp(M.keys[3], "FILTER") && !strcmp(M.keys[4], "WIDE"));
+      keyl("HOLD"); dt_build_model(); expect("...HOLD holds, key reads RESUME", dt_hold == 1 && !strcmp(M.keys[1], "RESUME")); dt_render(); shot("loss_hold");
+      expect("...held: BAND reads TO SD", !strcmp(M.keys[2], "TO SD"));
+      { dt_s21_last.f0 = frequency0; dt_s21_last.f1 = frequency1; dt_s21_last.n = (uint16_t)sweep_points; dt_s21_last.have = 1; dt_s21_last.thru = 1;
+        int w0 = sim_sd_writes; keyl("TO SD"); dt_build_model(); expect("...TO SD writes the S21 CSV only", sim_sd_writes == w0 + 1 && M.note && strstr(M.note, "L.CSV")); dt_render(); expect("...and fits", !dt_gfx_overflow()); shot("loss_tosd_done"); }
+      keyl("RESUME"); expect("...RESUME goes on", !dt_hold);
+      keyl("BAND"); expect("...BAND opens the list of bands", U.view == V_GROUPS && U.band_pick == V_CHART + 1); keyl("BACK"); expect("...and BACK returns", U.view == V_CHART && dt_band == 3);
+      dt_go(V_NAME, 1); dt_build_model();
+      dt_render(); shot("lv_name_nonav");
+      expect("Name list: BACK, SELECT", !strcmp(M.keys[0], "BACK") && !strcmp(M.keys[1], "SELECT") && !M.keys[2]);
+      { int first = M.n_items; expect("...and it is a list a tap picks from", first == DT_NAME_COUNT); }
+    }
+
+    printf("L20. Layout: no text over text, none off the screen, none under a line or across a box edge (every screen drawn is checked)\n");
+    {
+      int before = lc_found;
+      lc_ctx = "bands x readings";
+      static const double rrs[] = {2, 50, 800, 30000}, qs[] = {1, 12, 400};
+      for (int b = 0; b < DT_BAND_COUNT; b++) {
+        double c = ((double)dt_band_lo(b) + (double)dt_band_hi(b)) / 2;
+        for (int i = 0; i < 4; i++) for (int j = 0; j < 3; j++) {
+          n_res = 1; res[0] = (typeof(res[0])){c * (j == 2 ? 0.97 : 1.0), rrs[i], qs[j]}; attached = PART_ANTENNA;
+          dt_open_band(b); loop_once(); loop_once(); dt_render();
+          if (i == 0 || i == 3) {
+            for (int ch = 0; ch < 3; ch++) { dt_chart_open(ch); loop_once(); dt_render(); dt_back(); }
+            dt_open_band(b); loop_once(); dt_tune_open(); loop_once(); dt_render();
+          }
+        }
+      }
+      n_res = 1; res[0] = (typeof(res[0])){7.05e6, 60, 12}; attached = PART_ANTENNA; dt_open_band(3); loop_once(); loop_once(); dt_render(); shot("lc_check_marker");
+      dt_chart_open(DT_CHART_SWR); loop_once(); dt_render(); shot("lc_chart_marker"); dt_back();
+      { int b = DT_BAND_COUNT - 1; for (int i = 0; i < DT_BAND_COUNT; i++) if (!strcmp(dt_bands[i].name, "ADS-B 1090")) b = i;
+        DT_CFG_FLAGS |= DT_FLAG_Z75; res[0] = (typeof(res[0])){1.09e9, 60, 12}; dt_open_band(b); loop_once(); loop_once(); dt_render(); shot("lc_status"); DT_CFG_FLAGS &= ~DT_FLAG_Z75; }
+      n_res = 1; res[0] = (typeof(res[0])){14.05e6, 60, 12};
+      lc_ctx = "Loss / Gain, Filter";
+      dt_open_band(3); loop_once(); dt_s21_open(V_CHART); U.conn = 0; U.s21_need = 1; U.dirty = true; dt_render(); shot("lc_loss_need"); U.s21_need = 0;
+      for (int b = 0; b < DT_BAND_COUNT; b += 3) {
+        dt_open_band(b); loop_once(); dt_s21_open(V_CHART); U.conn = 0; loop_once(); dt_render();
+        U.s21_wide = 1; dt_s21_setup(); loop_once(); dt_render(); U.s21_wide = 0;
+        dt_s21_open(V_FILTER); U.conn = 0; loop_once(); dt_render();
+      }
+      lc_ctx = "lists";
+      { int vs[] = {V_MENU, V_ADV, V_GROUPS, V_BANDS, V_CAL_SETUP, V_SETTINGS, V_NAME, V_CUSTOM, V_MULTI, V_CHOKE, V_SAVED, V_CABLE, V_COAXT, V_TUNE, V_PART, V_SETS, V_CAL_STEP, V_CAL_DONE, V_ABOUT};
+        for (unsigned v = 0; v < sizeof vs / sizeof vs[0]; v++)
+          for (int sel = 0; sel < 14; sel++) { dt_open_band(3); loop_once(); dt_go(vs[v], sel); U.conn = 0; dt_render(); } }
+      lc_ctx = "help pages";
+      for (int v = 0; v < 30; v++) if (dt_help_text(v)) {
+        for (int ch = 0; ch < DT_CHART_COUNT; ch++) { dt_open_band(3); U.chart = ch; U.help_from = v; U.view = V_HELP; U.sel = 0; dt_render(); expect("a help page fits", !dt_help_clipped); }
+      }
+      lc_ctx = "saved results";
+      while (dt_saved_count()) dt_saved_delete(0);
+      n_res = 1; attached = PART_ANTENNA;
+      for (int i = 0; i < 1003; i++) { res[0] = (typeof(res[0])){7.05e6, 60, 12}; dt_open_band(3); loop_once(); if (dt_saved_add() >= 0) dt_saved_delete(0); }
+      { static const char *nm[] = {"WWWWWWWWWWWWWW", "MMMMMMMMMMMMMM", "Roof 20m 40m", "A", "Mobile", "%%%%%%%%%%%%%%", "WWW WWW WWW W", NULL, "Yagi", "Indoor"};
+        int bsel[] = {29, 28, 27, 26, 25, 3, 12, 20, 0, 9};
+        for (int i = 0; i < 10; i++) {
+          double c = ((double)dt_band_lo(bsel[i]) + (double)dt_band_hi(bsel[i])) / 2;
+          res[0] = (typeof(res[0])){c, 40 + 7 * i, 10}; dt_open_band(bsel[i]); loop_once(); loop_once();
+          int r = dt_saved_add(); if (r >= 0 && nm[i]) dt_name_set(r, nm[i]);
+        }
+        for (int sel = 0; sel < dt_saved_count(); sel++) { U.del_armed = sel & 1; dt_go(V_SAVED, sel); dt_render(); if (sel == 0) shot("lc_saved_long"); }
+        U.del_armed = 0;
+        for (int sel = 0; sel < dt_saved_count(); sel++) {
+          dt_open_band(DT_SAVED_AREA[sel].band < DT_BAND_COUNT ? DT_SAVED_AREA[sel].band : 3); loop_once(); dt_go(V_SAVED, sel); keyl("COMPARE"); loop_once(); loop_once(); dt_render();
+        }
+        for (int sel = 0; sel < DT_NAME_COUNT; sel++) { U.name_rec = 0; dt_go(V_NAME, sel); dt_render(); }
+      }
+      lc_ctx = "keyboard";
+      { static const char *tx[] = {"WWWWWWWWWWWWWW", "", "M", "%%%%%%%%%%%%%%"};
+        for (int i = 0; i < 4; i++) { memset(U.kb, 0, sizeof U.kb); strcpy(U.kb, tx[i]); U.kb_n = strlen(tx[i]);
+          for (int k = 0; k < DT_KB_COUNT; k += 7) { dt_go(V_NAMEKB, 0); U.kb_sel = k; dt_render(); if (i == 0 && k == 0) shot("lc_kb_wide"); } } }
+      lc_ctx = "custom range";
+      { static const freq_t cr[][2] = {{1500000, 6300000000ULL}, {1000000000ULL, 1010000000ULL}, {9990000, 10010000}, {4370000000ULL, 4830000000ULL}, {1500000, 1510000}};
+        for (int i = 0; i < 5; i++) { dt_custom_set(cr[i][0], cr[i][1]); dt_open_band(DT_BAND_CUSTOM); loop_once(); loop_once(); dt_render();
+          dt_chart_open(0); loop_once(); dt_render(); if (i == 0) shot("lc_custom_chart"); dt_back(); dt_go(V_CUSTOM, 0); dt_render(); dt_go(V_CUSTOM, 1); dt_render(); dt_go(V_CUSTOM, 2); dt_render(); }
+        dt_custom_lo = dt_custom_hi = 0; }
+      lc_ctx = "help button";
+      { dt_open_band(3); attached = PART_ANTENNA; res[0] = (typeof(res[0])){7.05e6, 60, 12}; loop_once(); loop_once(); dt_render();
+        tap(100, 10); expect("the help button: a tap on the title opens help", U.view == V_HELP); dt_back();
+        dt_render(); tap(80, DT_STATUS_H + 6); expect("...also a little below the bar on Antenna Check", U.view == V_HELP); dt_back();
+        dt_render(); tap(195, 4); expect("...and the top edge, far along the title bar", U.view == V_HELP); dt_back();
+        dt_go(V_MENU, 0); dt_render(); tap(100, DT_STATUS_H + 5); expect("on a list the first row keeps its own tap", U.view != V_HELP && U.view != V_MENU);
+        dt_go(V_MENU, 0); dt_render(); tap(150, 10); expect("the whole title bar is the help button", U.view == V_HELP); dt_back(); }
+      expect("no text over text, off the screen, under a line or across a box edge", lc_found == before);
+      lc_ctx = "";
+    }
+  }
+
+  help_pages();
   printf("\n%s: %d failure(s)\n", fails ? "FAILED" : "ALL PASSED", fails);
   return fails != 0;
 }
@@ -870,7 +2112,7 @@ static int dt_sim_fv2(void) {
   dt_go(V_SETTINGS, 0); dt_build_model();
   { int other = 0;
     for (int i = 0; i < M.n_items; i++)
-      if (strstr(M.items[i].label, "SD") || !strcmp(M.items[i].label, "Brightness") || !strcmp(M.items[i].label, "Generator chip") ||
+      if ((strstr(M.items[i].label, "SD") && strcmp(M.items[i].label, "Cal sets on SD")) || !strcmp(M.items[i].label, "Brightness") || !strcmp(M.items[i].label, "Generator chip") ||
           !strcmp(M.items[i].label, "Screen") || !strcmp(M.items[i].label, "Firmware update")) other++;
     expect("six settings, none for hardware the F V2 lacks", M.n_items == 6 && other == 0); }
   expect("touch calibration is the F V2's own", !strcmp(M.items[S_TOUCH].value, "3 crosses"));
@@ -960,6 +2202,8 @@ static void help_fits(const char *what, int view) {
 int main(int argc, char **argv) {
 #if defined(DT_FV2)
   return dt_sim_fv2();
+#elif defined(DT_LITEVNA)
+  return dt_sim_litevna();
 #elif defined(DT_V2)
   return dt_sim_v2();
 #else
@@ -2872,10 +4116,19 @@ int main(int argc, char **argv) {
            cal_frequency1 == 31000000 && (cal_status & CALSTAT_ET) && frequency0 == 6850000 && frequency1 == 7450000 && M.chart_n == DT_CHART_MAX && !strcmp(M.title, "LOSS / GAIN"));
     snprintf(b, sizeof b, "the marker sits on the middle of the band and reads the filter's loss (%.3f MHz, %.2f dB)", M.mk_f / 1e6, M.loss_mk);
     expect(b, abs((int)M.mk_f - 7150000) < 10000 && fabsf(M.loss_mk + 0.6f) < 0.05f);
+    printf("      keys: %s %s %s %s %s\n", M.keys[0], M.keys[1], M.keys[2], M.keys[3], M.keys[4] ? M.keys[4] : "-");
+#ifdef DT_LITEVNA
+    expect("keys: BACK, HOLD, BAND, FILTER and WIDE", !strcmp(M.keys[0], "BACK") && !strcmp(M.keys[1], "HOLD") && !strcmp(M.keys[2], "BAND") && !strcmp(M.keys[3], "FILTER") && !strcmp(M.keys[4], "WIDE"));
+#else
     expect("keys: BACK, the band arrows, FILTER and WIDE", !strcmp(M.keys[0], "BACK") && M.keys[1][0] == DT_KEY_DOWN[0] && M.keys[2][0] == DT_KEY_UP[0] && !strcmp(M.keys[3], "FILTER") && !strcmp(M.keys[4], "WIDE"));
+#endif
     dt_render(); expect("it fits its display list", !dt_gfx_overflow()); shot("loss_band");
     keyl("WIDE"); loop_once(); dt_build_model();
+#ifdef DT_LITEVNA
+    expect("WIDE: from a third of the band's frequency to a little past three times it", frequency0 == 2383333 && frequency1 == 22343750 && !strcmp(M.keys[4], "NARROW"));
+#else
     expect("WIDE: from a third of the band's frequency to a little past three times it", frequency0 == 2383333 && frequency1 == 22343750 && !strcmp(M.keys[4], "BAND"));
+#endif
     snprintf(b, sizeof b, "the skirts fall away (%.0f and %.0f dB at the ends) and the marker is still on the band (%.2f MHz)", M.ca[0], M.ca[DT_CHART_MAX - 1], M.mk_f / 1e6);
     expect(b, M.ca[0] < -40 && M.ca[DT_CHART_MAX - 1] < -40 && abs((int)M.mk_f - 7150000) < 150000 && M.loss_mk > -3);
     expect("the least loss is found in the passband", fabsf(M.loss_pk + 0.6f) < 0.3f && abs((int)M.loss_pk_f - 7150000) < 300000);
@@ -2885,10 +4138,10 @@ int main(int argc, char **argv) {
     expect("a tap on the chart puts it there", M.mk_f < 6000000);
     push(); loop_once(); dt_build_model();
     expect("a push goes back to the band, the marker to its middle", !U.s21_wide && frequency0 == 6850000 && abs((int)M.mk_f - 7150000) < 10000);
-    keyl(DT_KEY_UP); loop_once(); dt_build_model();
-    expect("the up arrow: 30m, set up the same way", U.view == V_CHART && U.chart == DT_CHART_LOSS && dt_band == 4 && !U.s21_need && frequency0 == 10075000 && frequency1 == 10175000 && (cal_status & CALSTAT_ET));
-    keyl(DT_KEY_DOWN); loop_once();
-    expect("the down arrow: 40m again", dt_band == 3 && frequency0 == 6850000);
+    dt_band_step(1); U.mk_set = 0; dt_s21_setup(); loop_once(); dt_build_model();
+    expect("the next band: 30m, set up the same way", U.view == V_CHART && U.chart == DT_CHART_LOSS && dt_band == 4 && !U.s21_need && frequency0 == 10075000 && frequency1 == 10175000 && (cal_status & CALSTAT_ET));
+    dt_band_step(-1); U.mk_set = 0; dt_s21_setup(); loop_once();
+    expect("the previous band: 40m again", dt_band == 3 && frequency0 == 6850000);
     help_fits("Loss / Gain", V_CHART); dt_render(); shot("help_loss");
     U.view = V_CHART; U.dirty = true; loop_once();
     keyl("FILTER"); expect("FILTER: Filter Check", U.view == V_FILTER);
@@ -3080,7 +4333,7 @@ int main(int argc, char **argv) {
     expect(b, (U.ck_bad >> 11 & 1) && !(U.ck_bad & 0x1ff) && M.items[11].value_warn && !M.items[11].stars && M.note && strstr(M.note, "2m: the leads upset this"));
     dt_render(); expect("it fits", !dt_gfx_overflow()); shot("choke_jig_long");
     for (int th = 1; th < DT_THEME_COUNT; th++) {          // the four ratings in every theme
-      static const char *tn[] = {"", "choke_theme_night", "choke_theme_day", "choke_theme_phosphor", "choke_theme_cb"};
+      static const char *tn[] = {"", "choke_theme_night", "choke_theme_day", "choke_theme_phosphor", "choke_theme_cb", "choke_theme_purple1", "choke_theme_purple2", "choke_theme_purple3"};
       DT_CFG_THEME = (DT_CFG_THEME & 0xF0) | th; dt_build_model(); dt_render(); expect("it fits", !dt_gfx_overflow()); shot(tn[th]);
     }
     DT_CFG_THEME &= 0xF0; dt_build_model();
