@@ -387,6 +387,9 @@ int dt_chan_at(int x, int y);
 // Star rating for a band's best SWR: 5 at 1.2 or lower, 4 to 1.5, 3 to 2.0,
 // 2 to 2.5, 1 to 3.0, 0 above 3
 int dt_stars(float swr);
+#ifdef DT_LITEVNA
+const char *dt_swr_word(float swr);   // GREAT / GOOD / FAIR / POOR
+#endif
 int dt_key_at(const dt_model_t *m, int x);
 
 // Number formatting without printf (keeps float printf code out of flash)

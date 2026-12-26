@@ -10,6 +10,12 @@
  */
 #ifdef __DT_UI__
 #include "dt_screens.h"
+#ifndef DT_LITEVNA
+#define DT_LITEVNA_POOR "HIGH"
+#define DT_BAND_HIDDEN(b) 0     // only the LiteVNA 64 hides bands that its country does not have
+#else
+#define DT_LITEVNA_POOR "POOR"
+#endif
 #ifndef DT_BANDS_ALL
 #define DT_BANDS_ALL DT_BAND_COUNT   // a build without the custom range (the ports define only DT_BAND_COUNT)
 #endif
@@ -940,11 +946,18 @@ static int dt_country(void) {
   if (dt_pf.magic == DT_PF_MAGIC && dt_pf.country < DT_CTRY_N && dt_ctry[dt_pf.country].itu == dt_itu) return dt_pf.country;
   return dt_itu == DT_ITU_R1 ? 6 : dt_itu == DT_ITU_R3 ? 8 : 7;
 }
+static bool dt_band_hidden(int b);
 static void dt_country_set(int c) {
   if (dt_pf.magic != DT_PF_MAGIC) { memset(&dt_pf, 0xFF, sizeof dt_pf); dt_pf.nfav = 0; dt_pf.ntgt = 0; }
   dt_pf.country = (uint8_t)c;
   dt_itu_store(dt_ctry[c].itu);
   dt_itu_apply(dt_ctry[c].itu);
+  {                                                // a favourite this country does not have (33cm in Europe) goes off the list
+    int n = dt_pf_nfav(), m = 0;
+    for (int i = 0; i < n; i++) if (!dt_band_hidden(dt_pf.fav[i])) dt_pf.fav[m++] = dt_pf.fav[i];
+    for (int i = m; i < n; i++) dt_pf.fav[i] = 0xFF;
+    dt_pf.nfav = (uint8_t)m;
+  }
   dt_pf_keep();
 }
 
@@ -961,7 +974,7 @@ typedef struct { uint16_t mask; uint8_t grp; const char *name; uint32_t khz, lo,
 // as used in Germany (mobiflip.de, 3GPP band definitions).
 #define DT_SVC_ALL 0x1FFu
 #define DT_SVC_GROUPS 5
-static const char *const dt_svc_grp[DT_SVC_GROUPS] = {"LoRa and mesh", "Smart home", "Voice radio", "Broadcast, ships", "Mobile and WLAN"};
+static const char *const dt_svc_grp[DT_SVC_GROUPS] = {"LoRa and mesh", "Smart home", "Voice radio", "Broadcast, sea, sky", "Mobile and WLAN"};
 static const dt_svc_t dt_svc[] = {
   {1 << 0, 0, "LoRaWAN EU868",     868300, 0, 0}, {1 << 0, 0, "Meshtastic EU 868", 869525, 0, 0}, {1 << 0, 0, "Meshtastic EU 433", 433875, 0, 0},
   {1 << 0, 0, "MeshCore EU/UK",    869618, 0, 0}, {1 << 0, 0, "Wi-Fi HaLow EU",    865500, 863000, 868000},
@@ -1022,6 +1035,9 @@ static void dt_svc_go(int k) {
 #ifdef DT_LITEVNA
 // The bands of group g that this region has (see dt_band_hidden): how many, the i-th, and where band b is among them
 static bool dt_band_hidden(int b);
+#define DT_BAND_HIDDEN(b) dt_band_hidden(b)
+// A band this country does not have, and the band to go to instead: 1.25m -> 2m, 33cm -> LoRa 915, MURS -> 2m, GMRS / FRS -> 70cm
+static int dt_band_shown(int b) { return b == 12 ? 11 : b == 14 ? 18 : b == 20 ? 11 : b == 22 ? 13 : b; }
 static int dt_gcount(int g) { int n = 0; for (int i = 0; i < dt_groups[g].count; i++) if (!dt_band_hidden(dt_groups[g].first + i)) n++; return n; }
 static int dt_gband(int g, int i) { for (int j = 0; j < dt_groups[g].count; j++) if (!dt_band_hidden(dt_groups[g].first + j) && !i--) return dt_groups[g].first + j; return dt_groups[g].first; }
 static int dt_gindex(int g, int b) { int n = 0; for (int j = 0; j < dt_groups[g].count; j++) { int x = dt_groups[g].first + j; if (dt_band_hidden(x)) continue; if (x == b) return n; n++; } return -1; }
@@ -1088,7 +1104,7 @@ static float dt_saved_swr_at(const dt_saved_t *r, dt_hz_t f) {
 
 // "1.20 · 14.050" for a record (MHz, like the multi-band scan)
 static void dt_saved_text(char *t, const dt_saved_t *r) {
-  if (r->swr100 >= 999) { strcpy(t, "HIGH"); return; }
+  if (r->swr100 >= 999) { strcpy(t, DT_LITEVNA_POOR); return; }
   char *p = dt_fmt_fixed(t, r->swr100 / 100.0f, 2);
   *p++ = ' '; *p++ = '\x80'; *p++ = ' ';
   dt_fmt_fixed(p, r->f_dip / 1e6f, r->f_dip >= 100000000 ? 2 : 3);
@@ -1152,7 +1168,12 @@ static const char *dt_help_text(uint8_t view) {
 #ifdef DT_S21
                           "#PORT 2\nLoss / Gain, Filter Check and Choke Check measure what gets from PORT 1 to PORT 2. They need the THRU step of the calibration, and ask for it.\n"
 #endif
-                          "Nothing here is needed to check an antenna. Antenna Check does that. Hold the push, or press MENU, to return to the main menu.";
+                          "Nothing here is needed to check an antenna. Antenna Check does that. Hold the push, or press MENU, to return to the main menu."
+#ifdef DT_LITEVNA
+                          "\n#MORE TOOLS\nCable Fault finds a break in a cable by its distance. Antenna Calculator gives the wire lengths. Which Bands Fit? rates every band for your antenna.\n"
+                          "Radio Services lists LoRa, mesh, Wi-Fi HaLow and more for your country, and tunes to them."
+#endif
+                          ;
   case V_MENU:     return
 #if defined(DT_FV2) && !defined(DT_DEEPVNA)
                           "#GETTING AROUND\nThe left and right keys move (hold one to keep going), the middle key opens. Hold the middle key to go back. Where a screen says jog, it means those keys.\n"
@@ -1162,12 +1183,19 @@ static const char *dt_help_text(uint8_t view) {
 #endif
 #if defined(DT_V2) && !defined(DT_LITEVNA)
                           "#FIRST TIME\nCalibrate once per range with the OPEN, SHORT and LOAD from the box. Until then no reading can be trusted.";
+#elif defined(DT_LITEVNA)
+                          "#FIRST TIME\nCalibrate once per range with the OPEN, SHORT and LOAD from the box. Until then the numbers are rough, and the screens say NO CAL.";
 #else
                           "#FIRST TIME\nCalibrate once per range with the OPEN, SHORT and LOAD from the box. Until then the built-in STARTER calibrations give rough readings.";
 #endif
   // (a paragraph must stay under 200 characters, and a page must fit above the keys: the simulator checks both)
-  case V_CHECK:    return "#ANTENNA CHECK\nThe big number is the SWR at your TARGET, rated GOOD / OK / HIGH and with up to five squares. BEST SWR is the lowest point of the sweep and where it is.\n"
-                          "#TARGET AND MODE\nMODE is what you'll use the band for (CW, DIGITAL, SSB, AM, FM). TARGET moves to the middle of that part of the band plan for your ITU region (Settings).\n"
+  case V_CHECK:    return "#ANTENNA CHECK\nThe big number is the SWR at your TARGET, rated GREAT / GOOD / FAIR / POOR, with up to five squares. BEST SWR is the lowest point of the sweep and where it is.\n"
+                          "#TARGET AND MODE\nMODE is what you'll use the band for (CW, DIGITAL, SSB, AM, FM). TARGET moves to the middle of that part of the band plan for your "
+#ifdef DT_LITEVNA
+                          "country (Settings).\n"
+#else
+                          "ITU region (Settings).\n"
+#endif
 #ifdef DT_CUSTOM_RANGE
                           "Push the jog or tap MODE for the next mode. Roll the jog to nudge the TARGET, or tap it to type any frequency, in this band or not. RESET puts it back.\n"
 #else
@@ -1245,7 +1273,7 @@ static const char *dt_help_text(uint8_t view) {
 #endif
                    return "#CHARTS\nSWR, Smith and R + jX across the band. Roll the jog to move the marker or tap the chart; its readings are at the top.\nPush the jog or press CHART for the next chart. "
 #if defined(DT_LITEVNA) && defined(DT_BAND_PICK)
-                          "BAND: bands. HOLD freezes; TO SD saves it.\n"
+                          "BAND: bands. HOLD freezes; TO SD saves it.\nMARK B sets a second marker and shows the difference to the first.\n"
 #else
                           "The arrows step bands.\n"
 #endif
@@ -1269,13 +1297,13 @@ static const char *dt_help_text(uint8_t view) {
 #endif
   case V_SETTINGS: return "#SETTINGS\nReference 75 " OHM " is for TV coax and 75 " OHM " antennas: SWR and the Smith chart are worked out against 75 " OHM ". Calibrate with your normal 50 " OHM " LOAD as usual.\n"
 #ifdef DT_LITEVNA
-                          "#COUNTRY / REGION\nSets the ITU region (band edges, MODE targets) and the Radio Services list.\n"
-                          "#ITU REGIONS\n1 Europe, Africa, Middle East, N Asia. 2 Americas. 3 rest of Asia, Oceania.\n"
+                          "#COUNTRY / REGION\nSets the ITU region (band edges, MODE targets) and the Radio Services list. Region 1: Europe, Africa, Middle East. 2: Americas. 3: Asia, Oceania.\n"
 #else
                           "#ITU REGION\nPicks the IARU band plan for Antenna Check MODE targets and for band edges that differ by region (40m, 80m, 160m, 2m, 70cm). Region 2 is the Americas default.\n"
 #endif
                           "#TOUCH CALIBRATION\nUse the stylus or a fingernail, not a fingertip, or taps land a little off.\n"
 #ifdef DT_LITEVNA
+                          "#AVERAGING\nOff, 2, 4 or 8 sweeps averaged: steadier, slower. Starts over by itself on a change.\n"
                           "#CAL SETS\nSets of calibrations on the SD card, for example the unit alone and with cables."
 #elif !defined(DT_V2)
                           "#SD CARD\nBack up to SD copies every calibration to the card's DIPSTICK folder."
@@ -1708,15 +1736,20 @@ static void dt_build_model(void) {
       switch (U.multi_state[i]) {
         case 1: {
           if (!(U.multi_swr[i] < 5.0f)) {                  // no usable dip in this band
-            M.items[i].value = "HIGH"; M.items[i].value_warn = 1;
+            M.items[i].value = DT_LITEVNA_POOR; M.items[i].value_warn = 1;
             break;
           }
           char *p = dt_fmt_fixed(t, U.multi_swr[i], 2);
           *p++ = ' '; *p++ = '\x80'; *p++ = ' ';
           dt_fmt_fixed(p, U.multi_f[i] / 1e6f, U.multi_f[i] >= 100000000 ? 2 : 3);
           M.items[i].value = t;
+#ifdef DT_LITEVNA
+          M.items[i].value_good = U.multi_swr[i] <= 2.0f;
+          M.items[i].value_warn = U.multi_swr[i] > 3.0f ? 9 : U.multi_swr[i] > 2.0f ? 1 : 0;
+#else
           M.items[i].value_good = U.multi_swr[i] <= 1.5f;
           M.items[i].value_warn = U.multi_swr[i] > 2.0f;
+#endif
           M.items[i].stars = dt_stars(U.multi_swr[i]);
           break;
         }
@@ -1879,7 +1912,7 @@ static void dt_build_model(void) {
       char *p = dt_cat(cn, "Tap a range, or roll the jog to it and press START. It covers: ");
       int first = 1, more = 0;
       for (int b = 0; b < DT_BAND_COUNT; b++) {
-        if (dt_band_lo(b) < dt_cal_ranges[U.sel].lo || dt_band_hi(b) > dt_cal_ranges[U.sel].hi) continue;
+        if (DT_BAND_HIDDEN(b) || dt_band_lo(b) < dt_cal_ranges[U.sel].lo || dt_band_hi(b) > dt_cal_ranges[U.sel].hi) continue;
         if ((size_t)(p - cn) + strlen(dt_bands[b].name) + 34 > sizeof cn) { more = 1; break; }
         if (!first) p = dt_cat(p, ", ");
         p = dt_cat(p, dt_bands[b].name); first = 0;
@@ -1950,7 +1983,7 @@ static void dt_build_model(void) {
     M.cal_name = dt_cal_name; M.cal_lo = cal_frequency0; M.cal_hi = cal_frequency1; M.cal_points = cal_sweep_points;
     int first = -1, last = -1;
     for (int b = 0; b < DT_BAND_COUNT && M.cal_band_n < 12; b++)
-      if (dt_band_lo(b) >= cal_frequency0 && dt_band_hi(b) <= cal_frequency1) {
+      if (!DT_BAND_HIDDEN(b) && dt_band_lo(b) >= cal_frequency0 && dt_band_hi(b) <= cal_frequency1) {
         M.cal_band_list[M.cal_band_n++] = dt_bands[b].name;
         if (first < 0) first = b;
         last = b;
@@ -2130,7 +2163,7 @@ static void dt_build_model(void) {
     else
 #endif
       for (int b = 0; b < DT_BAND_COUNT; b++)
-        if (U.tune_f >= dt_band_lo(b) && U.tune_f <= dt_band_hi(b)) { M.band = dt_bands[b].name; break; }
+        if (!DT_BAND_HIDDEN(b) && U.tune_f >= dt_band_lo(b) && U.tune_f <= dt_band_hi(b)) { M.band = dt_bands[b].name; break; }
     M.tune_f = U.tune_f; M.tune_step = dt_tune_steps[U.tune_step];
     if (U.tune_have) {
       M.flags = DTM_VALID | (U.tune_swr > 50.0f || U.tune_swr != U.tune_swr ? DTM_OPEN : 0);
@@ -2334,7 +2367,7 @@ static void dt_build_model(void) {
       char *t = dt_multi_txt[k];
       M.fl_blk[k] = U.fl_blk[k];
       for (int b = 0; b < DT_BAND_COUNT; b++)
-        if (f >= dt_band_lo(b) && f <= dt_band_hi(b)) { t = dt_cat(dt_cat(t, dt_bands[b].name), "  "); break; }
+        if (!DT_BAND_HIDDEN(b) && f >= dt_band_lo(b) && f <= dt_band_hi(b)) { t = dt_cat(dt_cat(t, dt_bands[b].name), "  "); break; }
       dt_fmt_freq(t, f);
       M.fl_blk_name[k] = dt_multi_txt[k];
     }
@@ -2515,7 +2548,7 @@ static void dt_build_model(void) {
     M.ant_f = U.ant_f; M.ant_vf = U.ant_vf ? U.ant_vf : 95; M.ant_feet = !(DT_CFG_FLAGS & DT_FLAG_METRES);
     dt_ant_calc(M.ant_len, U.ant_f, M.ant_vf);
     M.ant_band = NULL;
-    for (int b = 0; b < DT_BAND_COUNT; b++) if (U.ant_f >= dt_band_lo(b) && U.ant_f <= dt_band_hi(b)) { M.ant_band = dt_bands[b].name; break; }
+    for (int b = 0; b < DT_BAND_COUNT; b++) if (!DT_BAND_HIDDEN(b) && U.ant_f >= dt_band_lo(b) && U.ant_f <= dt_band_hi(b)) { M.ant_band = dt_bands[b].name; break; }
     dt_set_keys("BACK", "FREQ", "FACTOR", "CHECK");
     break;
   }
@@ -2655,8 +2688,13 @@ static void dt_build_model(void) {
       dt_saved_text(dt_multi_txt[i], r);
       M.items[i].value = dt_multi_txt[i];
       M.items[i].stars = dt_stars(r->swr100 / 100.0f);
+#ifdef DT_LITEVNA
+      M.items[i].value_good = r->swr100 <= 200;
+      M.items[i].value_warn = r->swr100 > 300 ? 9 : r->swr100 > 200 ? 1 : 0;
+#else
       M.items[i].value_good = r->swr100 <= 150;
       M.items[i].value_warn = r->swr100 > 200;
+#endif
     }
     M.n_items = n;
 #ifdef DT_LITEVNA
@@ -4336,6 +4374,7 @@ static int dt_band_step_target(int dir) {
   int best = -1;
   for (int b = first; b < end; b++) {
     freq_t f = dt_band_lo(b);
+    if (DT_BAND_HIDDEN(b)) continue;                // a band this country does not have is not stepped to
     if (dir > 0 ? f <= cur : f >= cur) continue;
     if (best >= 0 && (dir > 0 ? f >= dt_band_lo(best) : f <= dt_band_lo(best))) continue;
     best = b;
@@ -4467,7 +4506,7 @@ static char *dt_exp_num(char *p, double v, int dec) {     // v with dec digits a
   return p;
 }
 static int dt_exp_n;                                       // the number of the files just written
-static int dt_export_sd(int what) {                        // what 0: S11 (.S1P + .CSV), 1: S21 (L.CSV). Returns 1 = written, 0 = nothing to export, -1 no card, -2 write failed
+static int dt_export_sd(int what) {                        // what 0: S11 (.S1P + .CSV), 1: S21 (L.CSV). Returns 1 = written, 0 = nothing to export, -1 no card, -2 write failed, -3 the sweep could not be finished
   static const char hex[] = "0123456789";
   char name[28];
   if (f_mount(fs_volume, "", 1) != FR_OK) return -1;
@@ -4477,7 +4516,7 @@ static int dt_export_sd(int what) {                        // what 0: S11 (.S1P 
 #else
   if (what == 1) return 0;
 #endif
-  if (!dt_sweep_whole()) return -2;                       // never a sweep that was cut short: new points in front, old ones behind
+  if (!dt_sweep_whole()) return -3;                       // never a sweep that was cut short: new points in front, old ones behind
   f_mkdir("DIPSTICK");
   int n = 1;
   for (; n < 10000; n++) {                                // first number whose .S1P is not there yet
@@ -4553,7 +4592,7 @@ static void dt_export_result(int n, int what) {            // the line under the
     p = dt_exp_str(p, what ? "L.CSV to SD" : ".S1P + .CSV to SD");
     *p = 0;
     U.exp_msg = t;
-  } else U.exp_msg = n == 0 ? "Nothing to save yet" : n == -1 ? "No SD card in the slot" : "The card did not take it";
+  } else U.exp_msg = n == 0 ? "Nothing to save yet" : n == -1 ? "No SD card in the slot" : n == -3 ? "Sweep not finished, try again" : "The card did not take it";
   U.exp_bad = n != 1;
   U.dirty = true;
 }
@@ -4822,7 +4861,7 @@ static void dt_goto_freq(freq_t f) {
   freq_t bd = 0;
   for (int b = 0; b < DT_BAND_COUNT; b++) {
     freq_t lo = dt_band_lo(b), hi = dt_band_hi(b), d = f < lo ? lo - f : f > hi ? f - hi : 0;
-    if (d <= (hi - lo) / 2 && (best < 0 || d < bd)) { best = b; bd = d; }
+    if (!DT_BAND_HIDDEN(b) && d <= (hi - lo) / 2 && (best < 0 || d < bd)) { best = b; bd = d; }
   }
   if (best < 0) {
     freq_t lo = f - f / 20, hi = f + f / 20;
@@ -5184,6 +5223,9 @@ static void dt_select(void) {
         dt_itu_apply(r);
 #endif
         (void)r;
+#ifdef DT_LITEVNA
+        if (dt_band >= 0 && DT_BAND_HIDDEN(dt_band)) dt_band = dt_band_shown(dt_band);   // the band is not this country's: the nearest one that is
+#endif
         if (dt_band >= 0) dt_select_band(dt_band);   // refresh sweep to the region's band edges
         break;
       }

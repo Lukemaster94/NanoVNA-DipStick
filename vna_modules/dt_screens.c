@@ -472,10 +472,22 @@ static void check_mark(int x, int y, int s, int t, dt_color_t c) {
 //------------------------------------------------------------------------------
 // Main menu and other lists
 //------------------------------------------------------------------------------
+#ifdef DT_LITEVNA
+// One scale for every screen that rates an SWR in words (Antenna Check, Tune, Which Bands Fit?): GREAT up to 1.5,
+// GOOD up to 2, FAIR up to 3, POOR above. Squares, colours and the line under the word follow the word.
+const char *dt_swr_word(float swr) { return swr <= 1.505f ? "GREAT" : swr <= 2.005f ? "GOOD" : swr <= 3.005f ? "FAIR" : "POOR"; }
+int dt_stars(float swr) {                               // by the SWR as shown, to 2 decimals
+  return !(swr < 3.005f) ? 0 : swr < 1.505f ? 5 : swr < 2.005f ? 4 : 2;
+}
+// 0 good (GREAT, GOOD), 1 fair, 2 poor
+#define DT_SWR_CLASS(s) ((s) <= 2.005f ? 0 : (s) <= 3.005f ? 1 : 2)
+#define DT_SWR_COLOR(T_, s) (DT_SWR_CLASS(s) == 0 ? (T_)->good : DT_SWR_CLASS(s) == 1 ? (T_)->warn : (T_)->bad)
+#else
 int dt_stars(float swr) {                               // by the SWR as shown, to 2 decimals
   if (!(swr < 3.005f)) return 0;
   return swr < 1.205f ? 5 : swr < 1.505f ? 4 : swr < 2.005f ? 3 : swr < 2.505f ? 2 : 1;
 }
+#endif
 
 // The rating: five squares, as on DipStick Lite, ending at x_right with their top at y. Each is s
 // wide and the first n are filled: yellow (a deeper gold on the white Day theme, and red on Night,
@@ -714,9 +726,13 @@ static void build_check(const dt_model_t *m) {
     const char *tag; dt_color_t tc;
     if (DT_ROUGH(m))           { tag = "NO CAL"; tc = T->warn; }   // a number, but no verdict on it
     else if (m->flags & DTM_FLAT) { tag = "FLAT"; tc = T->warn; }
+#ifdef DT_LITEVNA
+    else                       { tag = dt_swr_word(ts); tc = DT_SWR_COLOR(T, ts); }
+#else
     else if (ts <= 1.5f)       { tag = "GOOD"; tc = T->good; }
     else if (ts <= 2.0f)       { tag = "OK";   tc = T->text; }
     else                       { tag = "HIGH"; tc = T->warn; }
+#endif
     dt_text(DT_W - 14, y + 26, &dt_font_big, tc, DT_RIGHT, tag);
 #ifdef DT_LITEVNA
     if (m->ref_curve && m->ref_t_swr > 0 && !DT_ROUGH(m)) {          // COMPARE: the saved result's SWR here, and which is better
@@ -966,8 +982,13 @@ static void build_tune(const dt_model_t *m) {
     dt_text(DT_W - 14, y + 26, &dt_font_big, tc, DT_RIGHT, tag);
 #else
     dt_text(14, y + 4, &dt_font_huge, DT_ROUGH(m) ? T->muted : T->strong, DT_LEFT, dt_strdup(b1));
+#ifdef DT_LITEVNA
+    const char *tag = DT_ROUGH(m) ? "NO CAL" : dt_swr_word(m->swr);
+    dt_text(DT_W - 14, y + 26, &dt_font_big, DT_ROUGH(m) ? T->warn : DT_SWR_COLOR(T, m->swr), DT_RIGHT, tag);
+#else
     const char *tag = DT_ROUGH(m) ? "NO CAL" : m->swr <= 1.5f ? "GOOD" : m->swr <= 2.0f ? "OK" : "HIGH";
     dt_text(DT_W - 14, y + 26, &dt_font_big, DT_ROUGH(m) ? T->warn : m->swr <= 1.5f ? T->good : m->swr <= 2.0f ? T->text : T->warn, DT_RIGHT, tag);
+#endif
 #endif
     if (m->tune_best > 0.0f && m->tune_best < 9.995f) {
       char *p = cat(b1, "best "); dt_fmt_fixed(p, m->tune_best, 2);
@@ -1032,7 +1053,12 @@ static void build_tune(const dt_model_t *m) {
   dt_rect(x0, y, w, bh, T->panel);
   if (ok) {
     int xe = meter_x(m->swr, x0, w);
-    dt_rect(x0, y, xe - x0 + 1, bh, DT_ROUGH(m) ? T->muted : m->swr <= 1.5f ? T->good : m->swr <= 2.0f ? T->accent : T->warn);
+    dt_rect(x0, y, xe - x0 + 1, bh, DT_ROUGH(m) ? T->muted :
+#ifdef DT_LITEVNA
+             DT_SWR_COLOR(T, m->swr));
+#else
+             m->swr <= 1.5f ? T->good : m->swr <= 2.0f ? T->accent : T->warn);
+#endif
     if (m->tune_best > 0.0f) dt_vline(meter_x(m->tune_best, x0, w), y - 4, bh + 8, 2, T->strong);
   }
   static const float ticks[] = {1.0f, 1.5f, 2.0f, 3.0f};
@@ -1955,7 +1981,13 @@ static void build_chart(const dt_model_t *m) {
 #endif
     dt_text(18, y + ty, &dt_font_title, T->strong, DT_LEFT, dt_strdup(b1));
     if (m->swr < 9.995f) dt_fmt_fixed(b2, m->swr, 2); else strcpy(b2, "HI");
-    dt_text(DT_W - 14, y + (DT_SMALL ? ty + 6 : 22), DT_SMALL ? &dt_font_big : &dt_font_title, m->swr <= 1.5f ? T->good : m->swr <= 2 ? T->text : T->warn, DT_RIGHT, dt_strdup(b2));
+    dt_text(DT_W - 14, y + (DT_SMALL ? ty + 6 : 22), DT_SMALL ? &dt_font_big : &dt_font_title,
+#ifdef DT_LITEVNA
+            DT_SWR_COLOR(T, m->swr),
+#else
+            m->swr <= 1.5f ? T->good : m->swr <= 2 ? T->text : T->warn,
+#endif
+            DT_RIGHT, dt_strdup(b2));
     dt_text(DT_W - 14, y + 6, &dt_font_small, T->muted, DT_RIGHT, "SWR");
     p = cat(b1, "Z ");
     p = dt_fmt_fixed(p, m->r, 1);
@@ -2745,7 +2777,11 @@ static dt_color_t ch_color(float swr) {
 #endif
   };
   int th = (int)(T - dt_themes);
+  #ifdef DT_LITEVNA
+  return pal[th < DT_THEME_COUNT ? th : 0][DT_SWR_CLASS(swr)];
+#else
   return pal[th < DT_THEME_COUNT ? th : 0][swr <= 1.5f ? 0 : swr <= 2.0f ? 1 : 2];
+#endif
 }
 
 // "R5  5806 MHz" for channel idx

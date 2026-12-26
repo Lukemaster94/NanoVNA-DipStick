@@ -92,7 +92,7 @@ static const struct { uint8_t band, region; freq_t lo, hi; } dt_edge_ov[] = {
   {13, DT_ITU_R1, 430000000UL, 440000000UL },  // 70cm 430-440
   { 1, DT_ITU_R3,   3500000UL,   3900000UL },  // 80m to 3.9
   { 3, DT_ITU_R3,   7000000UL,   7200000UL },  // 40m to 7.2
-  {13, DT_ITU_R3, 430000000UL, 450000000UL },  // 70cm 430-450 (ITU Region 3 band plan)
+  {13, DT_ITU_R3, 430000000UL, 440000000UL },  // 70cm 430-440 (IARU Region 3 band plan R3-004; Australia also uses 420-450)
   {23, DT_ITU_R1,  26565000UL,  27405000UL },  // CB: Germany's 80 channels, 26.565-27.405 (the 40 channel block alone is 26.965-27.405)
 };
 
