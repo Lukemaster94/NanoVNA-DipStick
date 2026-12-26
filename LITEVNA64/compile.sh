@@ -21,7 +21,10 @@ FEATURES="-DDT_CUSTOM_RANGE -DDT_S21 -DDT_CHOKE_JIG -DDT_RES_MARK -DDT_TUNE_UNCA
 DT="$COMMON -fno-strict-aliasing -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable -std=gnu11 \
     -DDT_V2 -DDT_LITEVNA -DDT_FREQ64 -DDT_HOST_PORT_ARROW -DDT_PORT_EXT $FEATURES -DDT_BUILD=\"$VERSION\" -DDT_BUILD_DAY=\"$(date -u +%F)\" -DDT_BUILD_HM=\"$(date -u +%H:%M)\" -I. -I.. -I../vna_modules"
 if [ "$1" = perf ]; then OUT=build/LiteVNA64_DipStick-perf; DT="$DT -DDT_PERF"; AETHER="$AETHER -DDT_PERF"; fi
+if [ "$1" = diag ]; then OUT=build/LiteVNA64_DipStick-diag; DT="$DT -DDT_DIAG"; AETHER="$AETHER -DDT_DIAG"; fi
 if [ "$1" = eraser ]; then OUT=build/LiteVNA64_Eraser; DT="$DT -DLV_ERASE_ONLY"; fi
+# Size: the image must end below 0x08040000 (see link.ld). Files that are not on a timing path are built for size.
+DTS=$(echo "$DT" | sed "s/-O2/-Os/")
 LD=link.ld
 if [ "$1" = info ]; then OUT=build/LiteVNA64_Info; DT="$DT -DLV_INFO_ONLY"; mkdir -p build; sed "s/LENGTH = 96K/LENGTH = 224K/" link.ld > build/link_info.ld; LD=build/link_info.ld; fi
 mkdir -p build
@@ -30,13 +33,15 @@ for f in main gpio usb vna lcd font5x7; do
   ${CROSS}gcc $AETHER -c aether/$f.c -o build/$f.o; OBJS="$OBJS build/$f.o"
 done
 for f in board console dipstick sd bmp shot; do
-  ${CROSS}gcc $DT -c $f.c -o build/$f.o; OBJS="$OBJS build/$f.o"
+  FL="$DT"; case $f in console|bmp|shot) FL="$DTS";; esac
+  ${CROSS}gcc $FL -c $f.c -o build/$f.o; OBJS="$OBJS build/$f.o"
 done
 for f in ff ffunicode; do                 # FatFs, for the microSD slot (sd.c)
-  ${CROSS}gcc $DT -Wno-sign-compare -Wno-implicit-fallthrough -Wno-cast-function-type -c ../FatFs/$f.c -o build/$f.o; OBJS="$OBJS build/$f.o"
+  ${CROSS}gcc $DTS -Wno-sign-compare -Wno-implicit-fallthrough -Wno-cast-function-type -c ../FatFs/$f.c -o build/$f.o; OBJS="$OBJS build/$f.o"
 done
 for f in dt_screens dt_gfx dt_fonts; do
-  ${CROSS}gcc $DT -c ../vna_modules/$f.c -o build/$f.o; OBJS="$OBJS build/$f.o"
+  FL="$DT"; case $f in dt_screens|dt_fonts) FL="$DTS";; esac
+  ${CROSS}gcc $FL -c ../vna_modules/$f.c -o build/$f.o; OBJS="$OBJS build/$f.o"
 done
 ${CROSS}gcc $CPU -T $LD -nostartfiles -Wl,--gc-sections -Wl,-Map=$OUT.map -specs=nano.specs -specs=nosys.specs -o $OUT.elf $OBJS -lm
 ${CROSS}objcopy -O binary $OUT.elf $OUT.bin

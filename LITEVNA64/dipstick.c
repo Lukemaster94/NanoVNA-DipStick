@@ -412,7 +412,10 @@ static bool dt_scan_poll(void) {
 
 // One sweep into measured[0]. Returns false if the jog or a touch cut it short.
 #include "dt_avg.h"
-static bool sweep(bool break_on_operation) {
+#ifdef DT_DIAG
+static uint32_t dg_sf0, dg_sf1, dg_last; static uint32_t dg_ms, dg_done, dg_abort, dg_pf, dg_fail; static float dg_re, dg_im;   // diagnostic build: the last sweep's time, counts, failed points, a raw reading
+#endif
+static bool sweep_inner(bool break_on_operation) {
   int n = sweep_points;
   bool apply = (cal_status & CALSTAT_APPLY) != 0;
   bool same_grid = cal_frequency0 == frequency0 && cal_frequency1 == frequency1 && cal_sweep_points == n;
@@ -485,7 +488,12 @@ static bool sweep(bool break_on_operation) {
         ok = lv_measure_s11(f, &d[0], &d[1]);
       }
     }
-    if (ok < 0) { d[0] = last[0]; d[1] = last[1]; }    // no reading: the point before it, never a made-up perfect match
+    if (ok < 0) {                                       // no reading: the point before it, never a made-up perfect match
+#ifdef DT_DIAG
+      dg_pf++;
+#endif
+      d[0] = last[0]; d[1] = last[1];
+    }
     else { last[0] = d[0]; last[1] = d[1]; }
     if (apply) {
       float c[3][2];
@@ -525,6 +533,21 @@ static bool sweep(bool break_on_operation) {
 #endif
   return true;
 }
+#ifdef DT_DIAG
+static bool sweep(bool b) {
+  uint32_t t0 = lv_ms();
+  dg_pf = 0;
+  dg_sf0 = (uint32_t)(frequency0 / 1000); dg_sf1 = (uint32_t)(frequency1 / 1000);
+  bool r = sweep_inner(b);
+  dg_last = r ? 1 : 2;
+  dg_ms = lv_ms() - t0; dg_fail = dg_pf;
+  if (r) dg_done++; else dg_abort++;
+  dg_re = measured[0][sweep_points / 2][0]; dg_im = measured[0][sweep_points / 2][1];
+  return r;
+}
+#else
+#define sweep sweep_inner
+#endif
 // What HOLD and Export take: a whole sweep. If the last one was cut short, one more is run to the end first.
 static bool dt_sweep_whole(void) { return !dt_sweep_partial || sweep(false); }
 static void dt_sweep_now(freq_t lo, freq_t hi, uint16_t points) {
@@ -900,6 +923,7 @@ static void stop(const char *a, const char *b) {
 
 static void start(void) {
   int hw = lv_init();
+  if (!lv_data_ok()) { stop("Start values wrong", "The file is too large or damaged. Flash it again."); return; }
   if (hw & LV_NO_CLOCK) { stop("No reference clock", "DipStick cannot measure without it."); return; }
 #ifdef LV_INFO_ONLY
   // The "info" file (sh compile.sh info): writes nothing to flash. It is linked with its stack at the
@@ -986,6 +1010,9 @@ static void start(void) {
 }
 
 static void shot_due(void);
+#ifdef DT_DIAG
+static void dg_draw(void);
+#endif
 
 void dipstick_poll(void) {
   static uint32_t first;
@@ -1014,7 +1041,45 @@ void dipstick_poll(void) {
   if (completed) redraw_request |= REDRAW_PLOT;
   redraw_request |= REDRAW_BATTERY;
   if (dt_ui_draw(redraw_request)) redraw_request = 0;
+#ifdef DT_DIAG
+  dg_draw();
+#endif
 }
+
+#ifdef DT_DIAG
+static char *dg_u(char *p, uint32_t v) { char t[11]; int n = 0; do { t[n++] = (char)('0' + v % 10); v /= 10; } while (v); while (n) *p++ = t[--n]; return p; }
+static char *dg_s(char *p, const char *s) { while (*s) *p++ = *s++; return p; }
+static char *dg_i(char *p, int v) { if (v < 0) { *p++ = '-'; v = -v; } return dg_u(p, (uint32_t)v); }
+static char *dg_f(char *p, float x) { int v = (int)(x * 1000.0f); if (v < 0) { *p++ = '-'; v = -v; } p = dg_u(p, (uint32_t)(v / 1000)); *p++ = '.'; *p++ = (char)('0' + v / 100 % 10); *p++ = (char)('0' + v / 10 % 10); *p++ = (char)('0' + v % 10); return p; }
+// Over the top of every screen: what the last sweep did and what the buses answer (diagnostic build only)
+uint32_t dg_f0, dg_f1;
+static void dg_lines(char l[6][56]) {
+  char *p;
+  int irq, z1, syn, tcxo;
+  lv_diag_bus(&irq, &z1, &syn, &tcxo);
+  dg_f0 = (uint32_t)(frequency0 / 1000); dg_f1 = (uint32_t)(frequency1 / 1000);
+  p = l[0]; p = dg_s(p, "sweep "); p = dg_u(p, dg_ms); p = dg_s(p, dg_last == 1 ? "ms whole ok" : "ms CUT ok"); p = dg_u(p, dg_done); p = dg_s(p, " cut"); p = dg_u(p, dg_abort); p = dg_s(p, " bad"); p = dg_u(p, dg_fail); *p = 0;
+  p = l[1]; p = dg_s(p, "fail clk"); p = dg_u(p, dg_clk_fail); p = dg_s(p, " tune"); p = dg_u(p, dg_tune_fail); p = dg_s(p, " nan"); p = dg_u(p, dg_nan_fail); *p = 0;
+  p = l[2]; p = dg_s(p, "synth"); p = dg_u(p, (uint32_t)syn); p = dg_s(p, " tcxo"); p = dg_u(p, (uint32_t)tcxo); p = dg_s(p, " mid "); p = dg_f(p, dg_re); p = dg_s(p, " "); p = dg_f(p, dg_im); *p = 0;
+  p = l[3]; p = dg_s(p, "why"); p = dg_u(p, dg_twhy); p = dg_s(p, " f "); p = dg_u(p, (uint32_t)(dg_tf / 1000)); p = dg_s(p, "k"); *p = 0;
+  p = l[4]; p = dg_s(p, "split "); p = dg_u(p, dg_tsplit / 1000); p = dg_s(p, "k ppb "); p = dg_i(p, dg_tppb); *p = 0;
+  p = l[5]; p = dg_s(p, "sweep "); p = dg_u(p, dg_sf0); p = dg_s(p, "-"); p = dg_u(p, dg_sf1); p = dg_s(p, "k"); p = dg_s(p, " ff "); p = dg_s(p, shot_fast_fail); *p = 0;
+  for (int i = 0; i < 6; i++) l[i][40] = 0;     /* at most 40 characters x 6 px = 240 px: always on the screen */
+}
+void con_puts(const char *s);
+void dipstick_diag_print(void) {              // console "diag": the same values as text
+  char l[6][56];
+  dg_lines(l);
+  for (int i = 0; i < 6; i++) { con_puts(l[i]); con_puts("\r\n"); }
+}
+static void dg_draw(void) {
+  char l[6][56];
+  dg_lines(l);
+  int y0 = LV_H - 44 - 6 * 11;                  // above the soft keys, clear of the SWR number
+  lv_fill(0, y0 - 2, LV_W, 6 * 11 + 2, C_BG);
+  for (int i = 0; i < 6; i++) lv_text(2, y0 + 11 * i, l[i], C_BAD, C_BG, 1);
+}
+#endif
 
 // The screen as a BMP on the card (shot.c). The panel is left alone while it is drawn again.
 int dipstick_screenshot_sd(char *name) {

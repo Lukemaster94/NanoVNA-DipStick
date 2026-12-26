@@ -26,4 +26,6 @@ SECTIONS
   /* Settings and calibrations live at 0x08050000 and up (board.h). */
   _image_end = LOADADDR(.data) + SIZEOF(.data);
   ASSERT(_image_end <= 0x08050000, "the image would overlap the saved settings")
+  /* A 246148-byte image (end 0x080400C4) did not arrive whole on a unit: everything from 0x08040000 up is not usable. */
+  ASSERT(_image_end <= 0x08040000 - 0x1000, "the image must end 4 KB below 0x08040000")
 }

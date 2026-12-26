@@ -23,6 +23,7 @@
 #define LV_NO_CLOCK 1                  /* lv_init: the 24 MHz reference did not start */
 #define LV_NO_SYNTH 2                  /* lv_init: the low-band signal source does not answer */
 int  lv_init(void);
+int  lv_data_ok(void);                 /* the start values of the variables arrived whole (see board.c) */
 
 uint32_t lv_panel_epoch(void);         /* changes whenever something other than DipStick's display list drew on the panel */
 uint32_t lv_cycles(void);              /* CPU cycle counter (timing) */
@@ -66,3 +67,9 @@ void dipstick_poll(void);              /* one turn of DipStick: draw, sweep, rea
 void dipstick_screenshot(void);
 int  dipstick_screenshot_sd(char *name);           /* now: 1 saved, 0 error, -1 no card, -2 not ready */
 void dipstick_erase_all(void);
+
+#ifdef DT_DIAG
+extern uint32_t dg_clk_fail, dg_tune_fail, dg_nan_fail;
+extern uint64_t dg_tf; extern uint32_t dg_tsplit, dg_twhy; extern int32_t dg_tppb;
+void lv_diag_bus(int *irq, int *z1, int *synth, int *tcxo);
+#endif

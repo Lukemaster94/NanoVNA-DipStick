@@ -235,9 +235,15 @@ static void gain_set(int g) { pin_set(P_GAIN_A, g & 1); pin_set(P_GAIN_B, g >> 1
 uint8_t hb_used;
 uint32_t hb_last_ms;
 int32_t tcxo_ppb;
+#ifdef DT_DIAG
+uint64_t dg_tf; uint32_t dg_tsplit, dg_twhy, dg_tcalls; int32_t dg_tppb;
+#define DGT(w) do { dg_tf = f; dg_tsplit = sweep_cfg.split; dg_twhy = (w); dg_tppb = tcxo_ppb; } while (0)
+#else
+#define DGT(w) do { } while (0)
+#endif
 int tune(uint64_t f, uint64_t *tuned)
 {
-    if (f < FREQ_MIN || f > FREQ_MAX) return -1;
+    if (f < FREQ_MIN || f > FREQ_MAX) { DGT(1); return -1; }
     int b = f >= sweep_cfg.split;
     uint64_t fw = f;                                 /* the word's frequency, in TCXO terms */
     if (tcxo_ppb) fw = (uint64_t)((int64_t)f - (int64_t)f * tcxo_ppb / 1000000000LL);
@@ -251,6 +257,7 @@ int tune(uint64_t f, uint64_t *tuned)
     }
     gain_set(gain_for(f));
     int r = b ? mx_tune(fw, tuned) : ms_tune(fw, tuned);
+    if (r < 0) DGT(b ? 3 : 2);
     if (tcxo_ppb && r == 0) { int64_t q = (int64_t)*tuned * tcxo_ppb; q += q >= 0 ? 500000000LL : -500000000LL; *tuned = (uint64_t)((int64_t)*tuned + q / 1000000000LL); }   /* what actually comes out, rounded */
     delay_us((b ? SETTLE_HIGH_US : SETTLE_LOW_US) + tune_settle_us);
     return r;

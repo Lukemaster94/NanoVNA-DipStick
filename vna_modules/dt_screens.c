@@ -759,7 +759,7 @@ static void build_check(const dt_model_t *m) {
 #endif
 #ifdef DT_LITEVNA
     // In words for someone who does not know what 2 : 1 means; the number is the big one above
-    dt_text(DT_W - 14, y + 56, &dt_font_small, T->muted, DT_RIGHT, DT_ROUGH(m) ? "rough reading" : m->ref_label ? m->ref_label :
+    dt_text(DT_W - 14, y + 56, &dt_font_small, T->text, DT_RIGHT, DT_ROUGH(m) ? "rough reading" : m->ref_label ? m->ref_label :   // text, not muted: muted is 2:1 on the panel in NIGHT
             ts <= DT_SWR_GREAT ? "excellent match" : ts <= DT_SWR_GOOD ? "fine for most radios" : ts <= DT_SWR_FAIR ? "radio may cut power" : "poor: check antenna");
 #else
     dt_text(DT_W - 14, y + 56, &dt_font_small, T->muted, DT_RIGHT, DT_ROUGH(m) ? "rough reading" : m->ref_label ? m->ref_label :

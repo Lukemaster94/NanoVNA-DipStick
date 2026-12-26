@@ -40,6 +40,11 @@ int lv_usb_busy(void) { return usb_enumerating(); }
 #define MADCTL_UPRIGHT 0x48            /* MX + BGR: AetherVNA's landscape (0x28) turned a quarter turn */
 #define MADCTL_TURNED  0x88            /* MY + BGR: the same, half a turn round */
 
+/* The start values of the initialised variables are copied from the end of the image in flash. If the flash tool left that end
+ * out (an image past 0x08040000 did not arrive whole on a unit), they are wrong: measuring then reads nothing but zeros. */
+uint32_t lv_data_magic = 0xD1B57C4Bu;
+int lv_data_ok(void) { return lv_data_magic == 0xD1B57C4Bu && sweep_cfg.split == BAND_SPLIT && sweep_cfg.points == 101; }
+
 int lv_init(void)
 {
     int r = 0;
@@ -69,16 +74,22 @@ void lv_set_averaging(int n) { sweep_cfg.avg = (uint8_t)n; }
  * correct it. It is put right here, where the port takes each reading, and aether/ stays as
  * AetherVNA wrote it. A calibration saved before this change no longer fits: dipstick.c
  * (LV_CAL_MAGIC) does not load one. */
+#ifdef DT_DIAG
+uint32_t dg_clk_fail, dg_tune_fail, dg_nan_fail;       /* diagnostic build: why a reading was not taken (cumulative) */
+#define DG(x) (x)++
+#else
+#define DG(x) do { } while (0)
+#endif
 int lv_measure_s11(uint64_t hz, float *re, float *im)
 {
     *re = *im = 0;
-    if (!clock_on_tcxo()) return -1;
+    if (!clock_on_tcxo()) { DG(dg_clk_fail); return -1; }
     /* The antenna screens are one-port: the S21 IF segment is not captured, a third of the time
      * saved. The PORT 2 screens and the THRU step use lv_measure_s11_s21() below, which captures it. */
     capture_s11_only = 1;
-    if (measure_point(0, hz) < 0) return -1;
+    if (measure_point(0, hz) < 0) { DG(dg_tune_fail); return -1; }
     float a = pts[0].s11.re, b = -pts[0].s11.im;
-    if (a != a || b != b || a > 1e6f || a < -1e6f || b > 1e6f || b < -1e6f) return -1;   /* no reference signal */
+    if (a != a || b != b || a > 1e6f || a < -1e6f || b > 1e6f || b < -1e6f) { DG(dg_nan_fail); return -1; }   /* no reference signal */
     *re = a; *im = b;
     return pts[0].flags;
 }
@@ -214,3 +225,15 @@ int lv_flash_write(uint32_t addr, const void *data, uint32_t len)
 }
 
 void lv_bootloader(void) { enter_bootloader(); }
+
+#ifdef DT_DIAG
+/* the touch controller as it reads now: the pen line, the pressure, and whether the synthesizer answers on the bus */
+void lv_diag_bus(int *irq, int *z1, int *synth, int *tcxo)
+{
+    uint8_t v = 0;
+    *irq = pin_read(P_TOUCH_IRQ) ? 1 : 0;
+    *z1 = (int)tsc_read(0xB0);
+    *synth = ms_read(0, &v, 1) ? 1 : 0;
+    *tcxo = clock_on_tcxo() ? 1 : 0;
+}
+#endif

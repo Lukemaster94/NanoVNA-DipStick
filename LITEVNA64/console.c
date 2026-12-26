@@ -51,6 +51,9 @@ void console_line(char *line)
         }
     }
 #endif
+#ifdef DT_DIAG
+    else if (streq(line, "diag")) { extern void dipstick_diag_print(void); dipstick_diag_print(); }
+#endif
     else if (streq(line, "version")) con_puts("DipStick for LiteVNA 64 " DT_BUILD " " __DATE__ " " __TIME__ " (hardware layer: AetherVNA)\r\n");
     else if (streq(line, "capture")) dipstick_screenshot();
     else if (streq(line, "shot")) {
