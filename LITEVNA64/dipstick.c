@@ -441,15 +441,14 @@ static bool sweep(bool break_on_operation) {
   if (avg_key != dt_avg_key || dt_avg_block != dt_avg_blk) { dt_avg_key = avg_key; dt_avg_blk = dt_avg_block; dt_avg_have = 0; }
   const unsigned avg_n = dt_avg_block ? 1u : DT_AVG_N;
   if (!dt_avg_have) dt_avg_cnt = 0;
-  float avg_k = (apply && !
+  dt_avg_t av;
+  dt_avg_begin(&av, dt_avg_have, dt_avg_cnt, avg_n, apply && !
 #ifdef DT_S21
                  sweep_s21_raw
 #else
                  0
 #endif
-                 ) ? dt_avg_weight(dt_avg_have, dt_avg_cnt, avg_n) : 1.0f;   // 1: the reading replaces what was there
-  float avg_acc = 0;
-  bool avg_restart = false;
+                 );                                    // av.k 1: the reading replaces what was there
   for (int i = 0; i < n; i++) {
     // A computer setting up the USB link must be answered within milliseconds, and a reading
     // takes longer than that: let it finish first (it gives up by itself after 1.5 s)
@@ -458,6 +457,7 @@ static bool sweep(bool break_on_operation) {
     float d[2];
     int ok;
 #ifdef DT_S21
+    float t21[2] = {0, 0};
     if (s21) {
       float th[2];
       ok = lv_measure_s11_s21(f, &d[0], &d[1], &th[0], &th[1]);
@@ -472,8 +472,7 @@ static bool sweep(bool break_on_operation) {
         float re = th[0] * e[0] - th[1] * e[1];
         th[1] = th[0] * e[1] + th[1] * e[0]; th[0] = re;
       }
-      measured[1][i][0] = avg_k < 1.0f ? measured[1][i][0] + (th[0] - measured[1][i][0]) * avg_k : th[0];
-      measured[1][i][1] = avg_k < 1.0f ? measured[1][i][1] + (th[1] - measured[1][i][1]) * avg_k : th[1];
+      t21[0] = th[0]; t21[1] = th[1];                   // stored below, once the averaging has had its say on this point
     } else
 #endif
     {
@@ -492,16 +491,28 @@ static bool sweep(bool break_on_operation) {
       if (ext_ps) dt_ext_rotate(d, f, ext_ps);
 #endif
     }
-    if (avg_k < 1.0f && dt_avg_jump(&avg_acc, i, d[0] - measured[0][i][0], d[1] - measured[0][i][1])) { avg_restart = true; avg_k = 1.0f; }   // the antenna changed: from here on the readings as they are, and the next sweep starts a new average
-    measured[0][i][0] = avg_k < 1.0f ? measured[0][i][0] + (d[0] - measured[0][i][0]) * avg_k : d[0];   // a plain copy when not averaging: no old value can leak in
-    measured[0][i][1] = avg_k < 1.0f ? measured[0][i][1] + (d[1] - measured[0][i][1]) * avg_k : d[1];
+    {   // the antenna (or, on PORT 2, the S21) changed: start this sweep over with the readings as they are, so that none of it is half old
+#ifdef DT_S21
+      int has21 = s21;
+      if (dt_avg_point(&av, i, d[0] - measured[0][i][0], d[1] - measured[0][i][1], has21, t21[0] - measured[1][i][0], t21[1] - measured[1][i][1])) { i = -1; continue; }
+      if (has21) {
+        measured[1][i][0] = av.k < 1.0f ? measured[1][i][0] + (t21[0] - measured[1][i][0]) * av.k : t21[0];
+        measured[1][i][1] = av.k < 1.0f ? measured[1][i][1] + (t21[1] - measured[1][i][1]) * av.k : t21[1];
+      }
+#else
+      if (dt_avg_point(&av, i, d[0] - measured[0][i][0], d[1] - measured[0][i][1], 0, 0, 0)) { i = -1; continue; }
+#endif
+    }
+    measured[0][i][0] = av.k < 1.0f ? measured[0][i][0] + (d[0] - measured[0][i][0]) * av.k : d[0];   // a plain copy when not averaging: no old value can leak in
+    measured[0][i][1] = av.k < 1.0f ? measured[0][i][1] + (d[1] - measured[0][i][1]) * av.k : d[1];
     if (break_on_operation) {
       input_poll();
       if (operation_requested) return false;
     } else if (dt_scan_poll()) return false;
   }
   dt_sweep_partial = 0;
-  dt_avg_have = apply && !avg_restart;                 // the next sweep averages into this one (not after a jump: it starts a new average)
+  if (av.restart) dt_avg_cnt = 0;                      // a restarted sweep is a whole fresh one: the next is averaged 1 : 1 into it
+  dt_avg_have = apply;
   if (dt_avg_cnt < 250) dt_avg_cnt++;
 #ifdef DT_S21
   if (s21 && !sweep_s21_raw) { dt_s21_last.f0 = frequency0; dt_s21_last.f1 = frequency1; dt_s21_last.n = (uint16_t)n; dt_s21_last.thru = et; dt_s21_last.have = 1; }

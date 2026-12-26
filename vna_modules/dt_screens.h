@@ -287,6 +287,9 @@ typedef struct {
   const char *build;           // "2026-12-15 20:07" (UTC), or NULL: what tells one build from another
 #endif
 } dt_model_t;
+#ifdef DT_LITEVNA
+int dt_list_rows_h(const dt_model_t *m, int row_h);   // the height of a list row as it is drawn (the touch code divides by it)
+#endif
 
 // Build the display list for the model's screen (call dt_gfx_render after)
 void dt_screen_build(const dt_model_t *m);
@@ -388,6 +391,12 @@ int dt_chan_at(int x, int y);
 // 2 to 2.5, 1 to 3.0, 0 above 3
 int dt_stars(float swr);
 #ifdef DT_LITEVNA
+// The SWR scale of every screen (compared with the value as shown, to 2 decimals): GREAT up to 1.50, GOOD up to 2.00, FAIR up to 3.00
+#define DT_SWR_GREAT 1.505f
+#define DT_SWR_GOOD  2.005f
+#define DT_SWR_FAIR  3.005f
+// 0 good (GREAT, GOOD), 1 fair, 2 poor
+#define DT_SWR_CLASS(s) ((s) <= DT_SWR_GOOD ? 0 : (s) <= DT_SWR_FAIR ? 1 : 2)
 const char *dt_swr_word(float swr);   // GREAT / GOOD / FAIR / POOR
 #endif
 int dt_key_at(const dt_model_t *m, int x);

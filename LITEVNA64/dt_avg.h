@@ -26,4 +26,21 @@ static inline int dt_avg_jump(float *acc, int i, float dr, float di) {
   *acc = 0;
   return j;
 }
+// One sweep's averaging state (dipstick.c sweep() and tools/sim/avg_test.c use the same code).
+// k: weight of the reading (1 = it replaces what is there); acc, acc21: the block sums of S11 and of S21.
+typedef struct { float k, acc, acc21; uint8_t restart; } dt_avg_t;
+static inline void dt_avg_begin(dt_avg_t *a, uint8_t have, uint8_t cnt, unsigned n, int on) {
+  a->k = on ? dt_avg_weight(have, cnt, n) : 1.0f; a->acc = a->acc21 = 0; a->restart = 0;
+}
+// Feed point i: dr, di = S11 reading minus average; with s21 also the S21 difference (an absolute difference, so noise on a deep
+// S21 stays small and does not restart it, while 3 dB -> 20 dB is a jump of 0.6). Returns 1 when a block lies too far from the
+// average: the half-averaged part of the sweep is then useless, so the caller starts the sweep over from point 0 with k = 1
+// (a fresh sweep, never half old and half new). It cannot happen again in that sweep because k is 1 from then on.
+static inline int dt_avg_point(dt_avg_t *a, int i, float dr, float di, int s21, float dr2, float di2) {
+  if (a->k >= 1.0f) return 0;
+  int j = dt_avg_jump(&a->acc, i, dr, di);
+  if (s21 && dt_avg_jump(&a->acc21, i, dr2, di2)) j = 1;
+  if (j) { a->k = 1.0f; a->restart = 1; a->acc = a->acc21 = 0; }
+  return j;
+}
 #endif
