@@ -1578,6 +1578,9 @@ static void dt_fault_open(void) {
   set_sweep_points(SWEEP_POINTS_MAX);
   set_sweep_frequency(ST_START, cal_frequency0);
   set_sweep_frequency(ST_STOP, cal_frequency1);
+#ifdef DT_S21
+  DT_CONN_SET(4);                                  // what to connect first, with the picture of PORT 1
+#endif
 }
 #endif
 #ifdef DT_LITEVNA
@@ -1632,7 +1635,7 @@ static void dt_build_model(void) {
 #if defined(DT_LITEVNA) && defined(DT_S21)
   if (U.conn) {                                    // the connect page: nothing else of the screen behind it is built
     M.screen = DT_SCR_CONNECT; M.conn = U.conn; M.help = 0;
-    M.title = U.conn == 3 ? "COIL / CAPACITOR" : U.conn == 2 ? "CHOKE CHECK" : "LOSS / GAIN";
+    M.title = U.conn == 4 ? "CABLE FAULT" : U.conn == 3 ? "COIL / CAPACITOR" : U.conn == 2 ? "CHOKE CHECK" : "LOSS / GAIN";
     M.cal = dt_cal_state();
     dt_set_keys("BACK", "START", NULL, NULL); M.key_wide_last = 1;
     return;
@@ -2140,7 +2143,7 @@ static void dt_build_model(void) {
     M.items[S_ABOUT].label = "About";
     M.n_items = S_COUNT;
 #ifdef DT_LITEVNA
-    M.note_tight = U.sel == S_ITU;
+    M.note_tight = 1; M.note_rows = DT_SETTINGS_NOTE_ROWS;   // the same rows whatever is marked: they do not jump under the finger when the note appears
     M.sect_n = 4;
     M.sect_at[0] = S_THEME; M.sect_name[0] = "DISPLAY AND CONTROLS";
     M.sect_at[1] = S_REF;   M.sect_name[1] = "MEASURING";

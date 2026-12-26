@@ -178,6 +178,7 @@ typedef struct {
   dt_hz_t ant_f; float ant_len[5]; uint8_t ant_vf, ant_feet; const char *ant_band;   // Antenna Calculator: frequency, lengths in m, wire factor %, feet, band name
   uint8_t note_kind;           // note: 0 plain, 1 done (yellow), 2 error (red)
   uint8_t note_tight;          // a list may draw its rows tighter so that its note shows (Settings, on the country)
+  uint8_t note_rows;           // with note_tight: room for this many note lines whatever the note is, so the rows stay where they are when the note changes (0: the note's own)
   uint8_t avg_n;               // Antenna Check: sweeps averaged (0: off)
   const char *exp_msg;         // Antenna Check, held: the hint or what TO SD did
   float flt_dmax, flt_res, flt_d1, flt_db1, flt_d2, flt_db2;   // metres: the far end of the chart, what it can tell apart, the two strongest echoes
@@ -218,7 +219,7 @@ typedef struct {
   const char *cx_unit, *cx_stepv;   // "ft" / "m", the jog step e.g. "1 ft"
   const char *cx_msg;          // a warning for this step, or NULL
 #ifdef DT_LITEVNA
-  uint8_t conn;                // DT_SCR_CONNECT: 1 Loss / Gain, 2 Choke Check, 3 Coil / Capacitor
+  uint8_t conn;                // DT_SCR_CONNECT: 1 Loss / Gain, 2 Choke Check, 3 Coil / Capacitor, 4 Cable Fault
   const char *kb_text;         // DT_SCR_NAMEKB: what is typed so far
   uint8_t kb_sel, kb_max;      // the key the jog is on (0-39 letters, 40 SPACE, 41 DEL, 42 OK), and the most characters
   // DT_SCR_PART (state and flags as dt_part.h: DT_PART_*, DT_PARTF_*)
@@ -313,6 +314,7 @@ int dt_help_pages(const char *note);   // pages the help text takes (the help sc
 #define DT_MENU_ROW_H 36
 #ifdef DT_LITEVNA
 #define DT_SECT_H     15                            // a caption between groups of rows on the main menu
+#define DT_SETTINGS_NOTE_ROWS 4                     // Settings reserves this many note lines (the longest note is 4)
 #define DT_SECT_ROW_H 31                            // and the rows then, to leave room for the first-time steps
 #endif
 #define DT_HERO_H     (DT_SMALL ? 92 : 100)               // big-number card

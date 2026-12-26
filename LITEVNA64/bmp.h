@@ -12,10 +12,12 @@
 
 #define BMP_MAX_W 480                         /* widest screen the row buffer holds */
 #define BMP_MAX_H 480                         /* tallest one (one bit per row is kept) */
+#define BMP_HEAD 512                          /* where the pixels start in the fast way: a whole sector */
 typedef int (*bmp_write_fn)(void *ctx, uint32_t off, const void *p, uint32_t n);   /* 1 = written */
 
 /* Writes the header of a w x h picture (16 bits, RGB565, top-down, pixels from byte 512). What the panel does not draw is black. 1 = ok. */
 int  bmp_begin(bmp_write_fn wr, void *ctx, int w, int h);
+int  bmp_begin2(bmp_write_fn wr, void *ctx, int w, int h, int old_way);   /* old_way 1: bottom-up, black picture first, pixels from byte 66 (as before max27) */
 void bmp_win(int x0, int y0, int x1, int y1);        /* a window the panel is told to fill */
 void bmp_run(uint16_t c, uint32_t n);                /* n pixels of colour c into it, row by row */
 int  bmp_end(void);                                  /* 1 if every write worked */

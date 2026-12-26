@@ -461,7 +461,10 @@ static bool sweep(bool break_on_operation) {
     if (s21) {
       float th[2];
       ok = lv_measure_s11_s21(f, &d[0], &d[1], &th[0], &th[1]);
-      for (int retry = 0; ok < 0 && retry < 2; retry++) ok = lv_measure_s11_s21(f, &d[0], &d[1], &th[0], &th[1]);
+      for (int retry = 0; ok < 0 && retry < 2; retry++) {
+        if (break_on_operation) { input_poll(); if (operation_requested) return false; }   // a press ends the sweep between the tries too
+        ok = lv_measure_s11_s21(f, &d[0], &d[1], &th[0], &th[1]);
+      }
       if (ok < 0) { th[0] = last21[0]; th[1] = last21[1]; }   // no reading: the point before it, as for S11 below
       else { last21[0] = th[0]; last21[1] = th[1]; }
       if (et) {
@@ -477,7 +480,10 @@ static bool sweep(bool break_on_operation) {
 #endif
     {
       ok = lv_measure_s11(f, &d[0], &d[1]);
-      for (int retry = 0; ok < 0 && retry < 2; retry++) ok = lv_measure_s11(f, &d[0], &d[1]);
+      for (int retry = 0; ok < 0 && retry < 2; retry++) {
+        if (break_on_operation) { input_poll(); if (operation_requested) return false; }
+        ok = lv_measure_s11(f, &d[0], &d[1]);
+      }
     }
     if (ok < 0) { d[0] = last[0]; d[1] = last[1]; }    // no reading: the point before it, never a made-up perfect match
     else { last[0] = d[0]; last[1] = d[1]; }
@@ -1018,7 +1024,7 @@ int dipstick_screenshot_sd(char *name) {
 
 // Push and turn the jog, on any screen: the screen goes to the card, then a message over the picture
 static void shot_due(void) {
-  char name[16], msg[24] = "Saved ";
+  char name[16], msg[32] = "Saved ";
   {                                                            // at once, so the wait is not silent; the file is drawn from scratch, so this is not in it
     const char *w = "Saving...";
     int ww = lv_text_width(w, 2) + 16;
@@ -1026,11 +1032,18 @@ static void shot_due(void) {
     lv_text((LV_W - ww) / 2 + 8, 14, w, C_TEXT, C_BG, 2);
   }
   int r = dipstick_screenshot_sd(name);
-  if (r == 1) strcat(msg, name); else strcpy(msg, r == -1 ? "No card" : "Screenshot failed");
+  if (r == 1) strcat(msg, name);
+  else if (r == -1) strcpy(msg, "No card");
+  else { strcpy(msg, "Screenshot: "); strcat(msg, name); }   // the step that failed and FatFs' number: "write 1", "seek 6", "open 8"
   int w = lv_text_width(msg, 2) + 16, x = (LV_W - w) / 2;      // the message is not in the file: it comes after
-  lv_fill(0, 8, LV_W, 28, C_BG);                               // wide enough to cover "Saving..."
+  lv_fill(0, 8, LV_W, 44, C_BG);                               // wide enough to cover "Saving...", and the second line
   lv_text(x + 8, 14, msg, r == 1 ? C_GOOD : C_BAD, C_BG, 2);
-  lv_sleep_ms(1500);
+  if (r == 1 && shot_fast_fail[0]) {                           // saved, but only the old, slow way worked: say what the fast one hit
+    char m2[32] = "fast way failed: ";
+    strcat(m2, shot_fast_fail);
+    lv_text((LV_W - lv_text_width(m2, 1)) / 2, 36, m2, C_BAD, C_BG, 1);
+  }
+  lv_sleep_ms(r == 1 && shot_fast_fail[0] ? 3500 : 1500);
   redraw_request = REDRAW_ALL;
 }
 

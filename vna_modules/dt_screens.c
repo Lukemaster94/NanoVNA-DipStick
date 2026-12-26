@@ -530,8 +530,8 @@ static const char *fit_label(const char *s, int maxw, const dt_font_t **f) {
 int dt_list_rows_h(const dt_model_t *m, int row_h) {
   if (m->sect_n) row_h = DT_SECT_ROW_H;
   const int sect_h = m->sect_n * DT_SECT_H;
-  if (m->note_tight && m->note && m->n_items) {                    // the note matters here: tighter rows make room for it
-    int r = (DT_KEYS_Y - DT_STATUS_H - sect_h - 22 - 18 * wrap_lines(DT_W - 36, &dt_font_body, m->note)) / m->n_items;
+  if (m->note_tight && (m->note || m->note_rows) && m->n_items) {                    // the note matters here: tighter rows make room for it
+    int r = (DT_KEYS_Y - DT_STATUS_H - sect_h - 22 - 18 * (m->note_rows ? m->note_rows : wrap_lines(DT_W - 36, &dt_font_body, m->note))) / m->n_items;
     if (r < row_h && r >= 24) row_h = r;
   }
   if (m->n_items && m->n_items * row_h + sect_h > DT_KEYS_Y - DT_STATUS_H) row_h = (DT_KEYS_Y - DT_STATUS_H - sect_h) / m->n_items;
@@ -1889,7 +1889,10 @@ static void build_fault(const dt_model_t *m) {
       dt_text(DT_W - 14, y + 6, &dt_font_small, T->muted, DT_RIGHT, "BELOW FULL");
       dt_text(DT_W - 14, y + 22, &dt_font_title, T->muted, DT_RIGHT, "---");
       if (m->flt_peaks == 4) dt_text(18, y + 62, &dt_font_body, T->warn, DT_LEFT, "Strong reflection, no clear echo");
-      else dt_text(18, y + 62, &dt_font_body, T->good, DT_LEFT, "No echo found: a clean line");
+      else {
+        dt_text(18, y + 56, &dt_font_body, T->good, DT_LEFT, "No echo found: a clean line");
+        dt_text(18, y + 74, &dt_font_small, T->muted, DT_LEFT, "Calibrated with the cable on? It then hides.");
+      }
     } else {
       if (m->flt_peaks == 3) fault_dist(b1, m->flt_res, m->flt_feet);
       else fault_dist(b1, m->flt_dmax * m->mk / (float)(m->chart_n - 1), m->flt_feet);
@@ -2549,15 +2552,17 @@ static void build_connect(const dt_model_t *m) {
   int y = DT_STATUS_H, h = 100;
   highlight(y, h, T->accent);
   dt_text(18, y + 8, &dt_font_small, T->muted, DT_LEFT, "CONNECT");
-  dt_text(18, y + 30, &dt_font_body, T->text, DT_LEFT, m->conn == 3 ? "The coil or capacitor on" : m->conn == 2 ? "The choke between" : "The part between");
-  dt_text(18, y + 52, &dt_font_title, T->accent_text, DT_LEFT, m->conn == 3 ? "PORT 1" : "PORT 1 AND 2");
+  dt_text(18, y + 30, &dt_font_body, T->text, DT_LEFT, m->conn == 4 ? "The cable you want to test on" : m->conn == 3 ? "The coil or capacitor on" : m->conn == 2 ? "The choke between" : "The part between");
+  dt_text(18, y + 52, &dt_font_title, T->accent_text, DT_LEFT, m->conn >= 3 ? "PORT 1" : "PORT 1 AND 2");
   y += h + 14;
-  y += wrap(18, y, DT_W - 36, &dt_font_body, T->para, m->conn == 3
+  y += wrap(18, y, DT_W - 36, &dt_font_body, T->para, m->conn == 4
+       ? "Leave its far end open. The calibration must be from the PORT 1 connector, without this cable: one made with the cable on makes it vanish (no echo). Then press START."
+       : m->conn == 3
        ? "Put the part on the center pin and the shield of PORT 1, or on the cable you calibrated with, with the shortest leads you can. Then press START."
        : m->conn == 2
        ? "Join the shield at one end of the choke to the center pin of PORT 1, and the shield at the other end to the center pin of PORT 2. Then press START."
        : "Connect whatever you want to measure between PORT 1 and PORT 2, with the cables you calibrated with. Then press START.", 18);
-  if (y + 14 + 92 <= DT_KEYS_Y - 4) port_picture(y + 14, m->conn == 3 ? PP_ONE : m->conn == 2 ? PP_CHOKE : PP_DUT);
+  if (y + 14 + 92 <= DT_KEYS_Y - 4) port_picture(y + 14, m->conn >= 3 ? PP_ONE : m->conn == 2 ? PP_CHOKE : PP_DUT);
   soft_keys(m);
 }
 #endif
