@@ -4625,6 +4625,12 @@ static char *dt_exp_num(char *p, double v, int dec) {     // v with dec digits a
   return p;
 }
 static int dt_exp_n;                                       // the number of the files just written
+static uint16_t dt_exp_hint[2];                            // the number after the last export (S11, S21): the search starts there
+static void dt_exp_name(char *name, int what, int n) {     // DIPSTICK/EXP0007.S1P, or DIPSTICK/EXP0007L.CSV
+  static const char dg[] = "0123456789";
+  strcpy(name, what ? "DIPSTICK/EXP0000L.CSV" : "DIPSTICK/EXP0000.S1P");
+  name[15] = dg[n % 10]; name[14] = dg[(n / 10) % 10]; name[13] = dg[(n / 100) % 10]; name[12] = dg[(n / 1000) % 10];
+}
 static int dt_export_sd(int what) {                        // what 0: S11 (.S1P + .CSV), 1: S21 (L.CSV). Returns 1 = written, 0 = nothing to export, -1 no card, -2 write failed, -3 the sweep could not be finished
   static const char hex[] = "0123456789";
   char name[28];
@@ -4637,20 +4643,23 @@ static int dt_export_sd(int what) {                        // what 0: S11 (.S1P 
 #endif
   if (!dt_sweep_whole()) return -3;                       // never a sweep that was cut short: new points in front, old ones behind
   f_mkdir("DIPSTICK");
-  int n = 1;
-  for (; n < 10000; n++) {                                // first number whose .S1P is not there yet
-    strcpy(name, what ? "DIPSTICK/EXP0000L.CSV" : "DIPSTICK/EXP0000.S1P");
-    name[15] = hex[n % 10]; name[14] = hex[(n / 10) % 10]; name[13] = hex[(n / 100) % 10]; name[12] = hex[(n / 1000) % 10];
-    if (f_open(fs_file, name, FA_READ) != FR_OK) break;
-    f_close(fs_file);
+  int n = dt_exp_hint[what ? 1 : 0];                       // where the last export of this kind ended: no need to look at EXP0001..EXP0999 again
+  if (n < 1) n = 1;
+  if (n > 1) { dt_exp_name(name, what, n - 1); if (f_stat(name, 0) != FR_OK) n = 1; }   // the last one is gone: another card, or deleted: start over (every number is still checked)
+  for (; n < 10000; n++) {                                // first number whose files are not there yet, none of the set
+    dt_exp_name(name, what, n);
+    if (f_stat(name, 0) == FR_OK) continue;
+    if (!what) { name[17] = 'C'; name[18] = 'S'; name[19] = 'V'; int ex = f_stat(name, 0) == FR_OK; name[17] = 'S'; name[18] = '1'; name[19] = 'P'; if (ex) continue; }
+    break;
   }
   if (n >= 10000) return -2;
   dt_exp_n = n;
+  dt_exp_hint[what ? 1 : 0] = (uint16_t)(n + 1);
   char line[96];
   UINT w;
   for (int kind = 0; kind < 2 && what == 0; kind++) {
     if (kind) { name[17] = 'C'; name[18] = 'S'; name[19] = 'V'; }
-    if (f_open(fs_file, name, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) return -2;
+    if (f_open(fs_file, name, FA_CREATE_NEW | FA_WRITE) != FR_OK) return -2;
     char *p = line;
     if (kind == 0) {
       p = dt_exp_str(p, dt_cal_ok() ? "! DipStick, LiteVNA 64, calibrated S11\n" : "! DipStick, LiteVNA 64, NOT calibrated\n");
@@ -4685,7 +4694,7 @@ static int dt_export_sd(int what) {                        // what 0: S11 (.S1P 
     // and S12 and S22 are not measured at all, so there is no S2P file)
     name[15] = hex[n % 10]; name[14] = hex[(n / 10) % 10]; name[13] = hex[(n / 100) % 10]; name[12] = hex[(n / 1000) % 10];
     name[16] = 'L'; name[17] = '.'; name[18] = 'C'; name[19] = 'S'; name[20] = 'V'; name[21] = 0;
-    if (f_open(fs_file, name, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) return -2;
+    if (f_open(fs_file, name, FA_CREATE_NEW | FA_WRITE) != FR_OK) return -2;
     char *p = dt_exp_str(line, dt_s21_last.thru ? "# S21 in dB, size only, corrected with the THRU step\n" : "# S21 in dB, size only, NOT corrected: no THRU step\n");
     p = dt_exp_str(p, "MHz,S21_dB\n");
     f_write(fs_file, line, (UINT)(p - line), &w);
