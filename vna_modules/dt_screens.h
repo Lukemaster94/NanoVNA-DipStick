@@ -268,6 +268,9 @@ typedef struct {
   // Loss / Gain (a chart: also f0, f1, band_lo, band_hi, chart_n, ca[], mk, mk_f)
   float loss_mk, loss_pk;      // dB at the marker; the least loss in the sweep
   dt_hz_t loss_pk_f;
+#ifdef DT_LITEVNA
+  const int16_t *ref_db;       // Loss / Gain: a saved curve to draw behind the live one (hundredths of a dB, chart_n values), or NULL
+#endif
   // Filter Check
   uint8_t fl_state, fl_busy;   // 0 not measured yet, 1 measured
   uint8_t fl_type;             // DT_FILT_* (dt_analyzer.c)

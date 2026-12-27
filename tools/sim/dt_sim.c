@@ -554,7 +554,7 @@ static FRESULT f_open(FIL *fp, const char *n, int mode) {
     if (i >= 0) { sim_sd_overwrites++; f_unlink(n); }
     for (i = 0; i < SIM_FILES && sim_sd[i].name[0]; i++) {}
     if (i == SIM_FILES) return 7;
-    snprintf(sim_sd[i].name, sizeof sim_sd[i].name, "%s", n); sim_sd[i].data = calloc(1, 8192); sim_sd[i].size = 0;
+    snprintf(sim_sd[i].name, sizeof sim_sd[i].name, "%s", n); sim_sd[i].data = calloc(1, 131072); sim_sd[i].size = 0;
     sim_sd_writes++;
   } else if (i < 0) return FR_NO_FILE;
   fp->idx = i; fp->pos = 0; fp->size = sim_sd[i].size; fp->write = (mode & FA_WRITE) != 0;
@@ -1145,7 +1145,7 @@ static int dt_sim_litevna(void) {
     dt_go(V_ADV, A_SVC); dt_build_model();
     expect("Advanced lists Radio Services", !strcmp(M.items[A_SVC].label, "Radio Services"));
     U.svc_g = 0; dt_go(V_SVC, 0); dt_build_model();
-    expect("Radio Services starts with the groups: five for Europe", M.n_items == 5 && !strcmp(M.items[0].label, "LoRa and mesh") && !strcmp(M.items[0].value, "6 listed"));
+    expect("Radio Services starts with the groups: five for Europe", M.n_items == 5 && !strcmp(M.items[0].label, "LoRa and mesh") && !strcmp(M.items[0].value, "7 listed"));
     dt_render(); expect("the group list fits", !dt_gfx_overflow()); shot("lv_services_groups");
     { int ng = dt_svcg_n(-1), f = 0, l8 = 0, gp = 0, so = 0, ad = 0, dc = 0;
       for (int k = 0; k < ng; k++) { const dt_svc_t *v = dt_svcg_at(-1, k);
@@ -1157,7 +1157,7 @@ static int dt_sim_litevna(void) {
         if (!strcmp(v->name, "DECT") && v->lo == 1880000 && v->hi == 1900000) dc = 1; }
       expect("Europe has Freenet, LTE 800, GPS L1, radiosonde, ADS-B and DECT as read at the sources", f && l8 && gp && so && ad && dc); }
     dt_select(); dt_build_model();
-    expect("a group lists its services", U.svc_g == 1 && M.n_items == 6 && !strcmp(M.items[0].label, "LoRaWAN EU868") && !strcmp(M.items[0].value, "868.300 MHz"));
+    expect("a group lists its services", U.svc_g == 1 && M.n_items == 7 && !strcmp(M.items[0].label, "LoRaWAN EU868") && !strcmp(M.items[0].value, "868.300 MHz"));
     U.svc_g = 4; dt_go(V_SVC, 0); dt_build_model(); dt_render(); expect("Broadcast, ships (Europe) fits the screen", !dt_gfx_overflow() && M.n_items == 8); shot("lv_services_broadcast");
     U.svc_g = 5; dt_go(V_SVC, 0); dt_build_model(); dt_render(); expect("Mobile and WLAN (Europe) fits the screen", !dt_gfx_overflow()); shot("lv_services_mobile");
     { char f1[24], f2[24], f3[24], f4[24]; dt_fmt_freq(f1, 1090000000U); dt_fmt_freq(f2, 1296000000U); dt_fmt_freq(f3, 2441750000ULL); dt_fmt_freq(f4, 5800000000ULL);
@@ -1224,7 +1224,7 @@ static int dt_sim_litevna(void) {
     int svc = 0, sorted = 1;
     for (int i = 0; i < U.fit_n; i++) if (U.fit_b[i] & 0x80) svc++;
     for (int i = svc + 1; i < U.fit_n; i++) if (U.multi_swr[i] < U.multi_swr[i - 1]) sorted = 0;
-    expect("the services of Europe come first (six)", svc == 6 && (U.fit_b[0] & 0x80) && !(U.fit_b[svc] & 0x80));
+    expect("the services of Europe come first (six)", svc == 7 && (U.fit_b[0] & 0x80) && !(U.fit_b[svc] & 0x80));
     expect("the bands follow, best first", sorted);
     expect("a band without a calibration would be counted, not rated (all are calibrated here)", M.n_items == U.fit_n + (U.fit_nocal ? 1 : 0) && (!U.fit_nocal || !strcmp(M.items[M.n_items - 1].value, "CALIBRATE")));
     expect("every row names a word and an SWR", M.items[0].value && (strstr(M.items[0].value, "GREAT") || strstr(M.items[0].value, "GOOD") || strstr(M.items[0].value, "FAIR") || strstr(M.items[0].value, "POOR")));
@@ -1481,6 +1481,41 @@ static int dt_sim_litevna(void) {
     { int rh = list_row_h(); row(1, rh); expect("a tap on a row picks it and does nothing else", U.view == V_SETS && U.sel == 1 && U.set_arm == 0); }
     keyl("BACK");
     expect("BACK goes to Settings, on the sets row", U.view == V_SETTINGS && U.sel == S_SETS);
+
+    // The whole backup: settings, the results page and every calibration in one file, checked before it is used
+    for (int i = 0; i < SAVEAREA_MAX; i++) slot_used[i] = false;
+    lv_cal(0); lv_cal(1);
+    for (unsigned i = 0; i < DT_RESULTS_SIZE / 2; i++) fake_flash[i] = (uint16_t)(i * 40503u + 7);
+    uint16_t page_a[DT_RESULTS_SIZE / 2]; memcpy(page_a, fake_flash, sizeof page_a);
+    DT_CFG_THEME = 3; config._brightness = 55;
+    dt_go(V_SETS, 5); dt_build_model();
+    expect("the sets list has the whole backup as its last row", M.n_items == 6 && !strcmp(M.items[5].label, "EVERYTHING") && !strcmp(M.items[5].value, "none"));
+    dt_render(); shot("lv_sets_all"); expect("it fits", !dt_gfx_overflow());
+    keyl("SAVE"); dt_build_model();
+    int fi = sim_sd_find("DIPSTICK/ALL.DSB");
+    expect("SAVE writes DIPSTICK/ALL.DSB", fi >= 0 && !strcmp(M.items[5].value, "saved") && U.set_state[5] == 1);
+    expect("it is as long as settings + page + two calibrations + sums",
+           fi >= 0 && sim_sd[fi].size == 12 + sizeof config + 4 + DT_RESULTS_SIZE + 4 + 2 * sizeof(properties_t) + 4);
+    keyl("SAVE"); expect("SAVE on a file that is there asks first", U.set_arm == 1);
+    keyl("BACK"); dt_go(V_SETS, 5); dt_build_model();
+    DT_CFG_THEME = 1; config._brightness = 90; memset(fake_flash, 0, sizeof fake_flash); caldata_clear(0); caldata_clear(1);
+    keyl("LOAD"); dt_build_model();
+    expect("LOAD checks the file and asks, and has changed nothing yet", U.set_arm == 2 && DT_CFG_THEME == 1 && !slot_used[0] && fake_flash[3] == 0);
+    keyl("CONFIRM"); dt_build_model();
+    expect("everything is back: settings, results page, both calibrations",
+           DT_CFG_THEME == 3 && config._brightness == 55 && !memcmp(fake_flash, page_a, sizeof page_a) && slot_used[0] && slot_used[1] && !slot_used[2]);
+    // a damaged file changes nothing
+    sim_sd[fi].data[40] ^= 0x10;
+    DT_CFG_THEME = 1; memset(fake_flash, 0, sizeof fake_flash);
+    keyl("LOAD"); dt_build_model();
+    expect("a file with one byte wrong is refused, in red, and nothing changes", U.set_arm == 0 && !strcmp(M.items[5].value, "file not good") && M.items[5].value_warn == 9 && DT_CFG_THEME == 1 && fake_flash[3] == 0);
+    sim_sd[fi].data[40] ^= 0x10; sim_sd[fi].size -= 100;
+    keyl("LOAD"); dt_build_model();
+    expect("a file that is too short is refused", U.set_arm == 0 && !strcmp(M.items[5].value, "file not good") && DT_CFG_THEME == 1);
+    sim_sd[fi].size += 100;
+    sim_sd_present = 0; keyl("LOAD"); dt_build_model();
+    expect("with no card it says so", !strcmp(M.items[5].value, "no card")); sim_sd_present = 1;
+    memcpy(fake_flash, page_a, sizeof page_a); DT_CFG_THEME = 0;
   }
 #endif
 
@@ -1838,6 +1873,27 @@ static int dt_sim_litevna(void) {
       { dt_s21_last.f0 = frequency0; dt_s21_last.f1 = frequency1; dt_s21_last.n = (uint16_t)sweep_points; dt_s21_last.have = 1; dt_s21_last.thru = 1;
         int w0 = sim_sd_writes; keyl("TO SD"); dt_build_model(); expect("...TO SD writes the S21 CSV only", sim_sd_writes == w0 + 1 && M.note && strstr(M.note, "L.CSV")); dt_render(); expect("...and fits", !dt_gfx_overflow()); shot("loss_tosd_done"); }
       keyl("RESUME"); expect("...RESUME goes on", !dt_hold);
+    { attached = PART_BPF; loop_once(); loop_once(); dt_build_model();          // a reference curve: HOLD, SET REF, then the filter is changed
+      expect("no reference at first", !M.ref_db);
+      keyl("HOLD"); dt_build_model();
+      expect("held: the FILTER key reads SET REF", !strcmp(M.keys[3], "SET REF") && !strcmp(M.keys[2], "TO SD"));
+      keyl("SET REF"); dt_build_model();
+      expect("SET REF keeps the curve, and the key now reads REF OFF", M.ref_db && !strcmp(M.keys[3], "REF OFF") && M.note && strstr(M.note, "REF OFF"));
+      expect("the kept curve is the live one, as in hundredths of a dB", abs(M.ref_db[M.mk] - (int)(M.ca[M.mk] * 100.0f)) <= 1);
+      keyl("RESUME"); attached = PART_THRU; loop_once(); dt_build_model();
+      expect("with the filter swapped for a straight cable: the curve stays, and the note says how the marker differs", M.ref_db && M.note && strstr(M.note, "dB less loss than the reference"));
+      dt_render(); expect("it fits with the reference drawn", !dt_gfx_overflow()); shot("loss_reference");
+      attached = PART_BPF; loop_once(); dt_build_model();
+      expect("the same filter again: the same as the reference", M.note && strstr(M.note, "the same as the reference"));
+      frequency1 += 1000; dt_build_model();
+      expect("another sweep (other band edge) does not show it", !M.ref_db);
+      frequency1 -= 1000; dt_build_model();
+      expect("back on the same sweep it is there again", M.ref_db != NULL);
+      keyl("HOLD"); keyl("REF OFF"); dt_build_model();
+      expect("REF OFF drops it", !M.ref_db && !strcmp(M.keys[3], "SET REF"));
+      keyl("RESUME"); loop_once(); dt_build_model();
+      expect("the keys are as before", !strcmp(M.keys[3], "FILTER") && !M.ref_db);
+    }
       keyl("BAND"); expect("...BAND opens the list of bands", U.view == V_GROUPS && U.band_pick == V_CHART + 1); keyl("BACK"); expect("...and BACK returns", U.view == V_CHART && dt_band == 3);
       dt_go(V_NAME, 1); dt_build_model();
       dt_render(); shot("lv_name_nonav");

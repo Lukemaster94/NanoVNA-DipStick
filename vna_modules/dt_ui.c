@@ -340,7 +340,7 @@ static struct {
   uint8_t ant_vf, kp_ant;              // ... the wire factor in percent; the keypad is typing its frequency
   const char *sd_msg;                  // result of the last SD backup / restore
 #ifdef DT_CAL_SETS
-  uint8_t set_state[5];                // Cal sets: 0 empty, 1 saved, 2 saved and the same as the unit; [4]: files of the old backup
+  uint8_t set_state[6];                // Cal sets: 0 empty, 1 saved, 2 saved and the same as the unit; [4]: files of the old backup
   uint8_t set_arm;                     // 1 SAVE pressed once, 2 LOAD pressed once: press again
   uint8_t set_card;                    // the card answered the last time
   const char *set_msg;                 // result of the last SAVE / LOAD
@@ -1020,6 +1020,11 @@ static const dt_svc_t dt_svc[] = {
   // 868 MHz band (863-870) and ExpressLRS FCC the 902-928 band; no centre frequency is given at the source.
   {1 << 0, 0, "ELRS EU 868",       866500, 863000, 870000}, {1 << 1, 0, "ELRS FCC 915",     915000, 902000, 928000},
   {1 << 0, 1, "Homematic 868",     866500, 863000, 870000},
+  // max32, read at the sources: wM-Bus S mode 868.3 (G1, 868.0-868.6) and T mode 868.95 (G2, 868.7-869.2), Analog Devices AN-0987;
+  // LoRa APRS 433.775, DARC EDQH "LoRa APRS" (the UK uses 439.9125 and is not listed). 6 GHz WLAN (5945-6425, EU 2021/1067) is left out:
+  // the LiteVNA's calibration ends at 6.3 GHz, so it could not be rated.
+  {1 << 0, 1, "wM-Bus S mode",     868300, 868000, 868600}, {1 << 0, 1, "wM-Bus T mode",     868950, 868700, 869200},
+  {1 << 0, 0, "LoRa APRS EU",      433775, 0, 0},
   {1 << 0, 2, "Freenet (DE)",      149068, 149019, 149119},
   {1 << 0, 3, "FM radio",           97750, 87500, 108000}, {1 << 3, 3, "FM radio Japan",    85500, 76000, 95000},
   {DT_SVC_ALL, 3, "GPS L1",       1575420, 1565190, 1585650}, {DT_SVC_ALL, 3, "GPS L2",   1227600, 1217370, 1237830},
@@ -1300,7 +1305,7 @@ static const char *dt_help_text(uint8_t view) {
     if (U.chart == DT_CHART_LOSS)
                    return "#LOSS / GAIN\nWhat gets from PORT 1 to PORT 2, in dB: 0 is everything, " MINUS "20 is a hundredth of the power. Above 0 is gain. For filters, attenuators, cable loss and chokes.\n"
 #ifdef DT_LITEVNA
-                          "Roll the jog to move the marker or tap the chart. WIDE shows a third to three times the band's frequency, NARROW goes back to the band itself. BAND opens the list of bands. HOLD freezes the sweep, then TO SD saves the curve. FILTER reads the curve for you.\n"
+                          "Roll the jog to move the marker or tap the chart. WIDE shows a third to three times the band's frequency, NARROW goes back to the band itself. BAND opens the list of bands. HOLD freezes the sweep, then TO SD saves the curve, SET REF keeps it as a dim line. FILTER reads the curve for you.\n"
 #else
                           "Roll the jog to move the marker or tap the chart. WIDE shows from a third of the band's frequency to three times it, BAND the band itself. FILTER reads the curve for you.\n"
 #endif
@@ -1344,7 +1349,7 @@ static const char *dt_help_text(uint8_t view) {
 #ifdef DT_PORT_EXT
                           "#PORT EXTENSION\nA cable between the calibration and the antenna.\n"
 #endif
-                          "#CAL SETS\nSets of calibrations on the SD card, for example the unit alone and with cables."
+                          "#CAL SETS\nSets of calibrations on the SD card, for example the unit alone and with cables. EVERYTHING: the whole unit in one file."
 #else
                           "#SETTINGS\nReference 75 " OHM " is for TV coax and 75 " OHM " antennas: SWR and the Smith chart are worked out against 75 " OHM ". Calibrate with your normal 50 " OHM " LOAD as usual.\n"
                           "#ITU REGION\nPicks the IARU band plan for Antenna Check MODE targets and for band edges that differ by region (40m, 80m, 160m, 2m, 70cm). Region 2 is the Americas default.\n"
@@ -1607,6 +1612,33 @@ static void dt_ant_open(void) {
 #endif
 #ifdef DT_LITEVNA
 static bool dt_avg_on(void) { return DT_AVG_N > 1 && !dt_avg_block && (cal_status & CALSTAT_APPLY); }   // the sweeps on this screen are averaged
+// Loss / Gain: a curve kept as the reference, drawn dim behind the live one, with the difference at the
+// marker in words. It belongs to the sweep it was taken on (band, width, points): another sweep does not show it.
+static int16_t dt_ref21[DT_CHART_MAX];
+static freq_t dt_ref21_f0, dt_ref21_f1; static uint16_t dt_ref21_n;
+static bool dt_ref21_have(void) {
+  return dt_ref21_n && dt_ref21_n == sweep_points && dt_ref21_f0 == frequency0 && dt_ref21_f1 == frequency1;
+}
+static void dt_ref21_toggle(void) {
+  if (dt_ref21_have()) { dt_ref21_n = 0; return; }                  // REF OFF
+  if (!U.have || sweep_points < 2) return;
+  for (int i = 0; i < DT_CHART_MAX; i++) {
+    float v = dt_s21_db(i * (sweep_points - 1) / (DT_CHART_MAX - 1));
+    dt_ref21[i] = (int16_t)(v > 200.0f ? 20000 : v < -200.0f ? -20000 : (v == v ? v : -200.0f) * 100.0f);
+  }
+  dt_ref21_f0 = frequency0; dt_ref21_f1 = frequency1; dt_ref21_n = (uint16_t)sweep_points;
+}
+static const char *dt_ref21_note(float live, float ref) {          // what the marker says against the reference
+  static char t[48];
+  float d = live - ref;
+  if (!(d == d)) return NULL;
+  char *p = t;
+  if (d > -0.05f && d < 0.05f) return "Marker: the same as the reference";
+  p = dt_fmt_fixed(p, d < 0 ? -d : d, 1);
+  p = dt_cat(p, d > 0 ? " dB less loss than the reference" : " dB more loss than the reference");
+  *p = 0;
+  return t;
+}
 static const char *dt_avg_note(const char *note) {                  // "Jog moves the marker.  AVERAGING 4"
   static char t[80];
   if (!dt_avg_on() || !note) return note;
@@ -2163,7 +2195,7 @@ static void dt_build_model(void) {
              U.sel == S_AVG
            ? "Smooths the live reading by averaging the last sweeps. Steadier, but slower to follow when you move the antenna. Not used while calibrating."
            : U.sel == S_SETS
-           ? "Keep several sets of calibrations on the SD card, for example the unit alone and with cables. Loading one replaces the calibrations in the unit."
+           ? "Calibration sets on the SD card, and EVERYTHING: a backup of the whole unit. Loading replaces what is in the unit."
 #else
              U.sel == S_BACKUP || U.sel == S_RESTORE
            ? "Calibrations go to the card's DIPSTICK folder, one file per slot. Restore puts them back."
@@ -2195,22 +2227,26 @@ static void dt_build_model(void) {
   }
 #ifdef DT_CAL_SETS
   case V_SETS: {
-    static const char *const names[5] = {"DIRECT", "KIT CABLES", "CABLE A", "CABLE B", "Old backup"};
+    static const char *const names[6] = {"DIRECT", "KIT CABLES", "CABLE A", "CABLE B", "Old backup", "EVERYTHING"};
     static char old[16];
     M.screen = DT_SCR_LIST; M.title = "CAL SETS";
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 6; i++) {
       uint8_t st = U.set_state[i];
       M.items[i].label = names[i];
       M.items[i].value_good = 0; M.items[i].value_warn = 0;
       if (!U.set_card)  { M.items[i].value = "no card"; M.items[i].value_warn = 9; }
       else if (i < 4)   { M.items[i].value = st == 2 ? "in the unit" : st ? "saved" : "empty"; M.items[i].value_good = st == 2; }
+      else if (i == 5)  M.items[i].value = st ? "backup file" : "none";
       else              { if (st) { char *p = dt_fmt_uint(old, st); strcpy(p, " slots"); M.items[i].value = old; }
                           else M.items[i].value = "none"; }
     }
-    if (U.set_msg) { M.items[U.sel].value = U.set_msg; M.items[U.sel].value_warn = (!strcmp(U.set_msg, "no card") || !strcmp(U.set_msg, "no cal in unit") || !strcmp(U.set_msg, "no good cal")) ? 9 : 0; }
-    if (U.set_arm) { M.items[U.sel].value = "press again"; M.items[U.sel].value_warn = 1; }
-    M.n_items = 5;
-    M.note = U.set_arm == 1 ? "SAVE again replaces this set with the calibrations in the unit."
+    if (U.set_msg && U.sel < 6) { M.items[U.sel].value = U.set_msg; M.items[U.sel].value_warn = (!strcmp(U.set_msg, "no card") || !strcmp(U.set_msg, "no cal in unit") || !strcmp(U.set_msg, "no good cal") || !strcmp(U.set_msg, "write failed") || !strcmp(U.set_msg, "file not good")) ? 9 : 0; }
+    if (U.set_arm && U.sel < 6) { M.items[U.sel].value = "press again"; M.items[U.sel].value_warn = 1; }
+    M.n_items = 6;
+    M.note = U.sel == 5 ? (U.set_arm == 1 ? "SAVE again replaces the backup file."
+           : U.set_arm == 2 ? "The file is good. LOAD again puts everything in it back: settings, saved results, favourites and all calibrations."
+           : "Settings, saved results, favourites, targets, country and every calibration in one file on the card.")
+           : U.set_arm == 1 ? "SAVE again replaces this set with the calibrations in the unit."
            : U.set_arm == 2 ? "LOAD again replaces the calibrations in the unit with this set. Save them first if you still need them."
            : U.sel == 4 ? "Your earlier backup (DIPSTICK folder). LOAD puts it back. SAVE never touches it."
            : "SAVE puts the unit's calibrations in the picked set. LOAD brings a set back. \"in the unit\" marks the set the unit has now.";
@@ -2394,8 +2430,9 @@ static void dt_build_model(void) {
       M.note = dt_avg_note(M.note);
 #endif
 #if defined(DT_LITEVNA) && defined(DT_BAND_PICK)
-      dt_set_keys("BACK", dt_hold ? "RESUME" : "HOLD", dt_hold ? "TO SD" : "BAND", "FILTER");   // BAND = the list of bands, as everywhere; no arrows; frozen: TO SD
-      if (dt_hold) { M.note = U.exp_msg ? U.exp_msg : dt_sweep_partial ? "Holding..." : "Held. TO SD writes the S21 curve to the card."; M.note_kind = U.exp_msg ? 1 + U.exp_bad : 0; }
+      dt_set_keys("BACK", dt_hold ? "RESUME" : "HOLD", dt_hold ? "TO SD" : "BAND", dt_hold ? (dt_ref21_have() ? "REF OFF" : "SET REF") : "FILTER");   // BAND = the list of bands, as everywhere; no arrows; frozen: TO SD and the reference
+      if (dt_ref21_have() && U.have) { M.ref_db = dt_ref21; if (!dt_hold) { const char *rn = dt_ref21_note(M.loss_mk, dt_ref21[U.mk] / 100.0f); if (rn) M.note = rn; } }
+      if (dt_hold) { M.note = U.exp_msg ? U.exp_msg : dt_sweep_partial ? "Holding..." : dt_ref21_have() ? "Held. REF OFF drops the reference. TO SD saves the curve." : "Held. SET REF keeps this curve. TO SD saves it."; M.note_kind = U.exp_msg ? 1 + U.exp_bad : 0; }
 #else
       dt_set_keys("BACK", DT_KEY_DOWN, DT_KEY_UP, "FILTER");
 #endif
@@ -4191,7 +4228,7 @@ static int dt_list_len(void) {
     case V_CAL_SETUP: return dt_band >= 0 ? DT_CAL_PRESETS + 1 : DT_CAL_PRESETS;
     case V_SETTINGS:  return S_COUNT;
 #ifdef DT_CAL_SETS
-    case V_SETS:      return 5;                   // the four sets and the old backup
+    case V_SETS:      return 6;                   // the four sets, the old backup and the whole backup
 #endif
     case V_SAVED:     return dt_saved_count();
 #ifdef DT_LITEVNA
@@ -4759,10 +4796,12 @@ static bool dt_set_file_sum(const char *name, uint32_t *sum) {
   return ok;
 }
 
+#define DT_BK_FILE "DIPSTICK/ALL.DSB"                          // everything in one file, see dt_bk_save
+#define DT_BK_MAGIC 0x4B425444u                              // "DTBK"
 // What is on the card: per set empty, saved, or the same as the unit now; and the old backup's files
 static void dt_sets_scan(void) {
   char name[24];
-  for (int i = 0; i < 5; i++) U.set_state[i] = 0;
+  for (int i = 0; i < 6; i++) U.set_state[i] = 0;
   U.set_card = f_mount(fs_volume, "", 1) == FR_OK;
   if (!U.set_card) return;
   for (int s = 0; s < DT_SETS; s++) {
@@ -4784,6 +4823,7 @@ static void dt_sets_scan(void) {
     if (f_open(fs_file, name, FA_READ) == FR_OK) { f_close(fs_file); old++; }
   }
   U.set_state[4] = (uint8_t)old;
+  U.set_state[5] = f_open(fs_file, DT_BK_FILE, FA_READ) == FR_OK ? (f_close(fs_file), 1) : 0;
 }
 
 // The unit's calibrations into set s; returns the number of slots written, 0 if the unit has none
@@ -4846,6 +4886,115 @@ static int dt_sets_load(int s) {
   return n;
 }
 
+
+// Everything on the unit in one file, DIPSTICK/ALL.DSB: the settings (theme, band, touch map, port
+// extension ...), the saved-results page (results, names, favourites, targets, country) and every
+// calibration slot. Nothing about the file is trusted: its length and a checksum over all of it are
+// checked before anything in the unit is touched.
+static uint32_t dt_bk_crc(uint32_t c, const void *p, uint32_t n) {
+  const uint8_t *b = (const uint8_t *)p;
+  while (n--) { c ^= *b++; for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u))); }
+  return c;
+}
+static uint32_t dt_bk_c; static bool dt_bk_ok;
+static void dt_bk_w(const void *p, uint32_t n) {            // writes and sums
+  UINT w = 0;
+  if (!dt_bk_ok) return;
+  dt_bk_c = dt_bk_crc(dt_bk_c, p, n);
+  if (f_write(fs_file, p, n, &w) != FR_OK || w != n) dt_bk_ok = false;
+}
+static void dt_bk_w32(uint32_t v) { dt_bk_w(&v, 4); }
+// Returns the number of calibrations written, -1 with no card, -2 if writing failed
+static int dt_bk_save(void) {
+  if (f_mount(fs_volume, "", 1) != FR_OK) return -1;
+  f_mkdir("DIPSTICK");
+  if (f_open(fs_file, DT_BK_FILE, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) return -2;
+  dt_bk_c = 0xFFFFFFFFu; dt_bk_ok = true;
+  uint32_t mask = 0; int n = 0;
+  for (int id = 0; id < SAVEAREA_MAX; id++) if (get_properties(id)) { mask |= 1u << id; n++; }
+  dt_bk_w32(DT_BK_MAGIC); dt_bk_w32(1); dt_bk_w32(sizeof config); dt_bk_w(&config, sizeof config);
+  dt_bk_w32(DT_RESULTS_SIZE); dt_bk_w(DT_SAVED_AREA, DT_RESULTS_SIZE);
+  dt_bk_w32(mask);
+  for (int id = 0; id < SAVEAREA_MAX; id++) if (mask >> id & 1) dt_bk_w(get_properties(id), sizeof(properties_t));
+  uint32_t crc = ~dt_bk_c; UINT w = 0;
+  if (dt_bk_ok && (f_write(fs_file, &crc, 4, &w) != FR_OK || w != 4)) dt_bk_ok = false;
+  if (f_close(fs_file) != FR_OK) dt_bk_ok = false;
+  if (!dt_bk_ok) { f_unlink(DT_BK_FILE); return -2; }          // a half file would pass for a backup
+  return n;
+}
+static bool dt_bk_rd(void *p, uint32_t n) { UINT r = 0; return f_read(fs_file, p, n, &r) == FR_OK && r == n; }
+// apply 0: only check the file. 1: put it into the unit. Returns the number of calibrations (checked or
+// restored), -1 no card, -2 no file, -3 not a good backup (nothing was changed), -4 a write failed on the way
+static int dt_bk_load(int apply) {
+  uint32_t h[3], len, mask, crc = 0xFFFFFFFFu, last = 0, size;
+  uint8_t buf[128];
+  if (f_mount(fs_volume, "", 1) != FR_OK) return -1;
+  if (f_open(fs_file, DT_BK_FILE, FA_READ) != FR_OK) return -2;
+  size = (uint32_t)f_size(fs_file);
+  bool ok = size >= 12 + sizeof config + 8 + DT_RESULTS_SIZE + 4 && dt_bk_rd(h, 12) &&
+            h[0] == DT_BK_MAGIC && h[1] == 1 && h[2] == sizeof config;
+  if (ok) {                                                  // the sum over all but the last four bytes
+    ok = f_lseek(fs_file, 0) == FR_OK;
+    for (uint32_t left = size - 4; ok && left;) {
+      uint32_t k = left < sizeof buf ? left : sizeof buf;
+      ok = dt_bk_rd(buf, k); crc = dt_bk_crc(crc, buf, k); left -= k;
+    }
+    ok = ok && dt_bk_rd(&last, 4) && last == ~crc;
+  }
+  uint32_t at = 12 + sizeof config;
+  ok = ok && f_lseek(fs_file, at) == FR_OK && dt_bk_rd(&len, 4) && len == DT_RESULTS_SIZE;
+  at += 4 + DT_RESULTS_SIZE;
+  ok = ok && f_lseek(fs_file, at) == FR_OK && dt_bk_rd(&mask, 4) && mask < (1u << SAVEAREA_MAX);
+  int slots = 0;
+  for (int id = 0; id < SAVEAREA_MAX; id++) slots += mask >> id & 1;
+  ok = ok && size == at + 4 + (uint32_t)slots * sizeof(properties_t) + 4;
+  if (!ok) { f_close(fs_file); return -3; }
+  if (!apply) { f_close(fs_file); return slots; }
+  int bad = 0, n = 0;
+  ok = f_lseek(fs_file, 12) == FR_OK && dt_bk_rd(&config, sizeof config);          // the settings
+  if (ok) { config_save(); }
+  ok = ok && f_lseek(fs_file, 16 + sizeof config) == FR_OK && dt_bk_rd(spi_buffer, DT_RESULTS_SIZE);
+  if (ok) DT_SAVED_WRITE(spi_buffer);                                              // results, names, preferences
+  dt_pf_load();
+  ok = ok && f_lseek(fs_file, at + 4) == FR_OK;
+  for (int id = 0; ok && id < SAVEAREA_MAX; id++) {
+    if (!(mask >> id & 1)) { caldata_clear(id); continue; }
+    ok = dt_bk_rd(&current_props, sizeof(properties_t));
+    if (ok && DT_SD_PROPS_OK(&current_props)) { caldata_save(id); n++; } else bad++;
+  }
+  f_close(fs_file);
+  if (dt_band >= 0) dt_select_band(dt_band);
+  else { int sl = dt_any_cal_slot(); if (sl >= 0) load_properties(sl); }
+  return ok && !bad ? n : -4;
+}
+// SAVE and LOAD on the whole-backup row
+static void dt_bk_key(int k) {
+  static char msg[16];
+  U.dirty = true;
+  if (!U.set_card) dt_sets_scan();
+  if (!U.set_card) { U.set_arm = 0; U.set_msg = "no card"; return; }
+  if (k == 1) {
+    if (U.set_state[5] && U.set_arm != 1) { U.set_arm = 1; U.set_msg = NULL; return; }
+    U.set_arm = 0;
+    int n = dt_bk_save();
+    if (n == -1) U.set_msg = "no card";
+    else if (n < 0) U.set_msg = "write failed";
+    else U.set_msg = "saved";
+  } else {
+    if (!U.set_state[5]) { U.set_arm = 0; U.set_msg = "none"; return; }
+    if (U.set_arm != 2) {                                    // the file is checked before it is offered
+      int n = dt_bk_load(0);
+      if (n < 0) { U.set_arm = 0; U.set_msg = n == -3 ? "file not good" : "no card"; return; }
+      U.set_arm = 2; U.set_msg = NULL; return;
+    }
+    U.set_arm = 0;
+    int n = dt_bk_load(1);
+    if (n < 0) U.set_msg = n == -4 ? "write failed" : n == -3 ? "file not good" : "no card";
+    else { char *p = dt_fmt_uint(msg, n); strcpy(p, " cal, all back"); U.set_msg = msg; }
+  }
+  dt_sets_scan();
+}
+
 static void dt_sets_open(void) {
   dt_sets_scan();
   U.set_arm = 0; U.set_msg = NULL;
@@ -4856,6 +5005,7 @@ static void dt_sets_open(void) {
 static void dt_sets_key(int k) {
   static char msg[16];
   int s = U.sel;
+  if (s == 5) { dt_bk_key(k); return; }
   U.dirty = true;
   if (k == 1 && s == 4) { U.set_arm = 0; U.set_msg = "kept as is"; return; }
   if (!U.set_card) dt_sets_scan();
@@ -5736,6 +5886,9 @@ static void dt_key(int k) {
       else if (k == 1) dt_hold_toggle();
 #else
       else if (k == 1 || k == 2) { dt_band_step(k == 1 ? -1 : 1); U.mk_set = 0; dt_s21_setup(); }
+#endif
+#ifdef DT_LITEVNA
+      else if (k == 3 && dt_hold) { dt_ref21_toggle(); U.dirty = true; }
 #endif
       else if (k == 3) dt_s21_open(V_FILTER);
       else { U.s21_wide ^= 1; U.mk_set = 0; dt_s21_setup(); }

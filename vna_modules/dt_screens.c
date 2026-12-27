@@ -765,6 +765,13 @@ static void build_check(const dt_model_t *m) {
     dt_text(DT_W - 14, y + 56, &dt_font_small, T->muted, DT_RIGHT, DT_ROUGH(m) ? "rough reading" : m->ref_label ? m->ref_label :
             ts <= 1.5f ? "under 1.5 : 1" : ts <= 2.0f ? "under 2 : 1" : "over 2 : 1");
 #endif
+#ifdef DT_LITEVNA
+    if (!DT_ROUGH(m) && !(m->flags & DTM_FLAT) && ts >= 1.0f && ts < 99.0f) {   // what the SWR means for the power: the rest goes back into the cable
+      float g = (ts - 1.0f) / (ts + 1.0f);
+      cat(dt_fmt_uint(b2, (uint32_t)((1.0f - g * g) * 100.0f)), " % reaches the antenna");   // rounded down: 100 only for a perfect match
+      dt_text(14, y + 69, &dt_font_small, T->text, DT_LEFT, dt_strdup(b2));
+    }
+#endif
     if (m->stars && !(m->flags & DTM_FLAT)) rating(DT_W - 14, y + 75, 14, m->stars);
   }
   y += h;
@@ -1819,6 +1826,9 @@ static void build_loss_chart(const dt_model_t *m) {
   chart_frame(m);
   float hi = -200, lo = 200;
   for (int i = 0; i < m->chart_n; i++) { if (m->ca[i] > hi) hi = m->ca[i]; if (m->ca[i] < lo) lo = m->ca[i]; }
+#ifdef DT_LITEVNA
+  if (m->ref_db) for (int i = 0; i < m->chart_n; i++) { float r = m->ref_db[i] / 100.0f; if (r > hi) hi = r; if (r < lo) lo = r; }
+#endif
   int top = 0;
   while (top < 60 && hi > top + 0.5f) top += 10;
   int span = lo >= top - 28 ? 30 : lo >= top - 57 ? 60 : 90;
@@ -1834,6 +1844,17 @@ static void build_loss_chart(const dt_model_t *m) {
     if (!g) cat(p, " dB");                            // the unit, once, on the top line
     dt_text(DT_CHART_PX + 4, gy + (g ? 2 : 3), &dt_font_small, T->muted, DT_LEFT, dt_strdup(b));
   }
+#ifdef DT_LITEVNA
+  if (m->ref_db && m->chart_n >= 2) {                // the saved reference, dim, behind the live curve
+    for (int i = 0; i < m->chart_n; i++) {
+      float v = m->ref_db[i] / 100.0f;
+      if (!(v > (float)(top - span))) v = (float)(top - span);
+      if (v > (float)top) v = (float)top;
+      dt_pts[2 * i] = chart_x(m, i); dt_pts[2 * i + 1] = LY(v);
+    }
+    dt_polyline(dt_pts, m->chart_n, 1, T->muted);
+  }
+#endif
   if (m->chart_n >= 2) {
     for (int i = 0; i < m->chart_n; i++) {
       float v = m->ca[i];
