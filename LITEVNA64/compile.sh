@@ -23,7 +23,8 @@ DT="$COMMON -fno-strict-aliasing -Wno-unused-parameter -Wno-unused-function -Wno
 if [ "$1" = perf ]; then OUT=build/LiteVNA64_DipStick-perf; DT="$DT -DDT_PERF"; AETHER="$AETHER -DDT_PERF"; fi
 if [ "$1" = diag ]; then OUT=build/LiteVNA64_DipStick-diag; DT="$DT -DDT_DIAG"; AETHER="$AETHER -DDT_DIAG"; fi
 if [ "$1" = eraser ]; then OUT=build/LiteVNA64_Eraser; DT="$DT -DLV_ERASE_ONLY"; fi
-# Size: the image must end below 0x08040000 (see link.ld). Files that are not on a timing path are built for size.
+# Size: the image must end below 0x08040000 (see link.ld). Files that are not on a timing path are built for size
+# (dipstick.c with them since max33: the reading itself is in vna.c / board.c, which stay -O2).
 DTS=$(echo "$DT" | sed "s/-O2/-Os/")
 LD=link.ld
 if [ "$1" = info ]; then OUT=build/LiteVNA64_Info; DT="$DT -DLV_INFO_ONLY"; mkdir -p build; sed "s/LENGTH = 96K/LENGTH = 224K/" link.ld > build/link_info.ld; LD=build/link_info.ld; fi
@@ -33,7 +34,7 @@ for f in main gpio usb vna lcd font5x7; do
   ${CROSS}gcc $AETHER -c aether/$f.c -o build/$f.o; OBJS="$OBJS build/$f.o"
 done
 for f in board console dipstick sd bmp shot; do
-  FL="$DT"; case $f in console|bmp|shot) FL="$DTS";; esac
+  FL="$DT"; case $f in console|bmp|shot|dipstick) FL="$DTS";; esac   # dipstick.c is the UI (and the sweep loop, whose time is in the reading): 23 KB smaller as -Os
   ${CROSS}gcc $FL -c $f.c -o build/$f.o; OBJS="$OBJS build/$f.o"
 done
 for f in ff ffunicode; do                 # FatFs, for the microSD slot (sd.c)
