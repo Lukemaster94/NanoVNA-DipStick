@@ -777,6 +777,7 @@ static void build_check(const dt_model_t *m) {
   y += h;
 #ifdef DT_LITEVNA
   if (m->exp_msg) dt_text(14, y - 19, &dt_font_small, DT_NOTE_COLOR(m), DT_LEFT, m->exp_msg);
+  else if (m->cal_over) dt_text(14, y - 19, &dt_font_small, T->bad, DT_LEFT, "CHECK THE CAL: READINGS ABOVE 1");
   else if (m->avg_n) { char *p = cat(b2, "AVERAGING "); p = dt_fmt_uint(p, m->avg_n); cat(p, " SWEEPS"); dt_text(14, y - 19, &dt_font_small, T->muted, DT_LEFT, dt_strdup(b2)); }   // HOLD is on: the hint for TO SD, then what it did
 #endif
   // Detail rows

@@ -180,6 +180,7 @@ typedef struct {
   uint8_t note_tight;          // a list may draw its rows tighter so that its note shows (Settings, on the country)
   uint8_t note_rows;           // with note_tight: room for this many note lines whatever the note is, so the rows stay where they are when the note changes (0: the note's own)
   uint8_t avg_n;               // Antenna Check: sweeps averaged (0: off)
+  uint8_t cal_over;            // Antenna Check: the readings after calibration are impossible (|S11| above 1): red warning
   const char *exp_msg;         // Antenna Check, held: the hint or what TO SD did
   float flt_dmax, flt_res, flt_d1, flt_db1, flt_d2, flt_db2;   // metres: the far end of the chart, what it can tell apart, the two strongest echoes
   uint8_t flt_feet, flt_zoom, flt_peaks, flt_nocal;

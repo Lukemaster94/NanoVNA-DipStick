@@ -1255,6 +1255,47 @@ static int dt_sim_litevna(void) {
     expect("70cm in Region 3 is 430 to 440 MHz (IARU R3 band plan)", dt_band_lo(13) == 430000000 && dt_band_hi(13) == 440000000);
     dt_go(V_SETTINGS, S_ITU); while (dt_country() != 0) dt_select();
   }
+  printf("L5h. Resonance List and the calibration check\n");
+  {
+    dt_go(V_SETTINGS, S_ITU); while (dt_country() != 0) dt_select();      // Europe
+    lv_cal(0); lv_cal(2);
+    dt_select_band(5); dt_band = 5;
+    dt_go(V_ADV, A_RES); dt_build_model();
+    expect("Advanced lists Resonance List", !strcmp(M.items[A_RES].label, "Resonance List"));
+    dt_res_open(); dt_build_model();
+    expect("it opens its screen; a perfect load has no resonance", U.view == V_RES && U.res_n == 0 && M.n_items == 1 && !strcmp(M.items[0].label, "None found"));
+    dt_render(); expect("the empty list fits", !dt_gfx_overflow());
+    // a line of points: R 20 ohm and X rising from -50 to +50, and a second crossing with R 300 (a harmonic: left out)
+    for (int k = 0; k < sweep_points; k++) {
+      float x = -50.0f + 100.0f * (float)k / (float)(sweep_points - 1), r = 20.0f;
+      if (k > sweep_points * 3 / 4) { r = 300.0f; x = -40.0f + 160.0f * (float)(k - sweep_points * 3 / 4) / (float)(sweep_points / 4); }
+      float complex z = r + x * I, g = (z - 50) / (z + 50);
+      measured[0][k][0] = crealf(g); measured[0][k][1] = cimagf(g);
+    }
+    dt_resl_find(); dt_build_model();
+    expect("one resonance found, the 300 ohm crossing is left out", U.res_n == 1 && U.res_r[0] >= 19 && U.res_r[0] <= 21);
+    expect("it sits in the middle of the range", U.res_f[0] > getFrequency(sweep_points / 3) && U.res_f[0] < getFrequency(sweep_points * 2 / 3));
+    expect("the row names the frequency, R and SWR", M.n_items == 1 && strstr(M.items[0].label, "MHz") && strstr(M.items[0].value, "R 20") && strstr(M.items[0].value, "SWR 2.5"));
+    dt_render(); expect("the list fits", !dt_gfx_overflow()); shot("lv_res");
+    U.sel = 0; dt_select();
+    expect("a tap opens Antenna Check", U.view == V_CHECK);
+    dt_go(V_RES, 0); keyl("BACK"); expect("BACK goes to Advanced", U.view == V_ADV && U.sel == A_RES);
+    // the calibration check
+    dt_select_band(5); dt_band = 5; dt_go(V_CHECK, 0); loop_once();
+    cal_status |= CALSTAT_APPLY;
+    for (int k = 0; k < sweep_points; k++) { measured[0][k][0] = 1.3f; measured[0][k][1] = 0; }
+    dt_sweep_fresh = true; dt_ui_draw(REDRAW_PLOT); dt_build_model();
+    expect("readings far above 1 after a calibration raise the warning", M.cal_over);
+    dt_render(); expect("...it fits", !dt_gfx_overflow()); shot("lv_cal_over");
+    { uint32_t seed = 7;
+      for (int k = 0; k < sweep_points; k++) for (int c = 0; c < 2; c++) { seed = seed * 1103515245u + 12345u; measured[0][k][c] = ((float)((seed >> 16) & 0x7fff) / 32768.0f - 0.5f) * 0.1f + (c ? 0.0f : 0.985f); } }
+    dt_sweep_fresh = true; dt_ui_draw(REDRAW_PLOT); dt_build_model();
+    expect("an open port with noise (|S11| about 1 to 1.04) raises no alarm", !M.cal_over);
+    { uint32_t seed = 9;
+      for (int k = 0; k < sweep_points; k++) { measured[0][k][0] = (k % 8 == 0) ? 1.3f : 0.4f; measured[0][k][1] = 0; } (void)seed; }
+    dt_sweep_fresh = true; dt_ui_draw(REDRAW_PLOT); dt_build_model();
+    expect("a few bad points (one in eight) raise no alarm", !M.cal_over);
+  }
   printf("L5g. Bands this country does not have are never used by name or by BAND\n");
   {
     dt_go(V_SETTINGS, S_ITU); while (dt_country() != 0) dt_select();      // Europe
