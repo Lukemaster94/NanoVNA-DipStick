@@ -348,7 +348,7 @@ static struct {
   uint8_t svc_g;                       // Radio Services: 0 the groups, else the services of group svc_g - 1
   freq_t  res_f[DT_LIST_MAX]; uint16_t res_r[DT_LIST_MAX]; float res_swr[DT_LIST_MAX]; uint8_t res_b[DT_LIST_MAX], res_n, res_nocal, res_cur; uint16_t res_tot;   // Resonance List: frequency, resistance (ohm), SWR, rows used, 1 = no calibration
 #ifdef DT_LITEVNA
-  uint8_t fit_b[DT_FIT_MAX], fit_i[DT_FIT_MAX], fit_n, fit_nocal, fit_top;   // Scan Bands: band (0x80 + n: service n), its best point (0..50), rows used, bands left out for want of a calibration, first row on the screen
+  uint8_t fit_b[DT_FIT_MAX], fit_i[DT_FIT_MAX], fit_n, fit_nocal, fit_top, fit_done, fit_all;   // Scan Bands: band (0x80 + n: service n), its best point (0..50), rows used, bands left out for want of a calibration, first row on the screen
   uint16_t fit_s[DT_FIT_MAX];                      // the SWR times 100 (0xFFFF: no calibration reaches it)
 #else
   uint8_t fit_b[DT_MULTI_MAX], fit_n, fit_nocal;   // Which Bands Fit?: band (0x80 + n: service n), rows used, bands left out for want of a calibration
@@ -2817,10 +2817,10 @@ static void dt_build_model(void) {
     break;
   }
   case V_RES: {
-    static char rl[DT_LIST_MAX][24], rv[DT_LIST_MAX][20], rn[96];
+    static char rl[DT_LIST_MAX][26], rv[DT_LIST_MAX][20], rn[96];
     M.screen = DT_SCR_LIST; M.title = "RESONANCE LIST";
     for (int i = 0; i < U.res_n; i++) {
-      char *t = rl[i]; strcpy(t, dt_bands[U.res_b[i]].name); t += strlen(t); *t++ = ' '; dt_fmt_fx(t, U.res_f[i], 2, 4);
+      char *t = rl[i]; strcpy(t, dt_bands[U.res_b[i]].name); t += strlen(t); *t++ = ' '; dt_fmt_fx(t, U.res_f[i], 1, 3);
       M.items[i].label = rl[i];
       t = rv[i];
       if (U.res_r[i] & 0x8000) strcpy(t, dt_tr("Dip")), t += strlen(t);                     // a good match without a resonance: marked as a dip
@@ -2841,7 +2841,7 @@ static void dt_build_model(void) {
       strcat(rn, "...");
 #endif
       M.note = rn; }
-    else if (U.res_n && U.res_tot > U.res_n) { char *t = dt_fmt_uint(rn, U.res_n); strcpy(t, dt_tr(" best of ")); t = dt_fmt_uint(t + strlen(t), U.res_tot); strcpy(t, dt_tr(" resonances shown. Pick a band to see the rest.")); M.note = rn; }
+    else if (U.res_n && U.res_tot > U.res_n) { char *t = dt_fmt_uint(rn, U.res_n); strcpy(t, dt_tr(" best of ")); t = dt_fmt_uint(t + strlen(t), U.res_tot); strcpy(t, dt_tr(" entries shown. Pick a band to see the rest.")); M.note = rn; }
     else M.note = U.res_n ? "Reactance zero, band by band. Dip: good match, no resonance. Tap one to check there." : U.res_nocal ? "Tap CALIBRATE: HF all bands, then BACK brings you here." : "No resonance in the calibrated bands.";
     M.note_tight = 1;
     dt_set_keys("BACK", "SCAN", U.res_nocal ? "CAL" : NULL, "OPEN");
@@ -2850,7 +2850,10 @@ static void dt_build_model(void) {
   case V_FIT: {
     static char gt[26], pg[60];
     M.screen = DT_SCR_LIST;
-    strcpy(gt, dt_tr("SCAN: ")); strcpy(gt + strlen(gt), U.fit_grp ? dt_tr(dt_groups[U.fit_grp - 1].name) : dt_tr("ALL")); M.title = gt;   // always says what is scanned
+    if (U.multi_busy) {                                      // on every page: how far the scan is
+      char *q = gt; strcpy(q, dt_tr("SCANNING ")); q += strlen(q); q = dt_fmt_uint(q, U.fit_done); *q++ = '/'; dt_fmt_uint(q, U.fit_all);
+    } else { strcpy(gt, dt_tr("SCAN: ")); strcpy(gt + strlen(gt), U.fit_grp ? dt_tr(dt_groups[U.fit_grp - 1].name) : dt_tr("ALL")); }   // always says what is scanned
+    M.title = gt;
     int total = U.fit_n + (U.fit_nocal ? 1 : 0), top = U.fit_top;
     if (U.sel < top) top = U.sel;
     if (U.sel >= top + DT_FIT_WIN) top = U.sel - DT_FIT_WIN + 1;
@@ -2881,7 +2884,7 @@ static void dt_build_model(void) {
     M.n_items = n; M.sel = (uint8_t)(U.sel - top);
     if (U.multi_busy) M.note = DT_SCANNING_NOTE;
     else if (total > DT_FIT_WIN) {                           // more rows than fit: say which, and how to reach the rest
-      char *q = dt_fmt_uint(pg, top + 1); *q++ = '-'; q = dt_fmt_uint(q, top + n); strcpy(q, dt_tr(" of ")); q += strlen(q); q = dt_fmt_uint(q, total);
+      strcpy(pg, dt_tr("Done: ")); char *q = dt_fmt_uint(pg + strlen(pg), top + 1); *q++ = '-'; q = dt_fmt_uint(q, top + n); strcpy(q, dt_tr(" of ")); q += strlen(q); q = dt_fmt_uint(q, total);
       strcpy(q, dt_tr(". PAGE or the jog shows more.")); M.note = pg;
     }
     else M.note = U.fit_n ? "A good SWR means matched, not that it radiates well. GROUP: HF, VHF/UHF, LoRa or other." : "No calibrated band yet: calibrate first.";
@@ -4040,11 +4043,17 @@ static bool dt_band_hidden(int b) {
 static void dt_fit_scan(void) {
   int loaded = -1, ns = U.fit_grp ? 0 : dt_svcg_n(0);        // one group: its bands only, in the order of the list
   if (ns > 8) ns = 8;
-  U.fit_n = 0; U.fit_nocal = 0; U.fit_top = 0;
+  U.fit_n = 0; U.fit_nocal = 0; U.fit_top = 0; U.fit_done = 0;
+  { int gl = U.fit_grp ? dt_groups[U.fit_grp - 1].first + dt_groups[U.fit_grp - 1].count : DT_BAND_COUNT;
+#ifdef DT_BAND_RC_FIRST
+    if (!U.fit_grp) gl = DT_BAND_RC_FIRST;
+#endif
+    int c = ns; for (int b = U.fit_grp ? dt_groups[U.fit_grp - 1].first : 0; b < gl; b++) if (!dt_band_hidden(b)) c++;
+    U.fit_all = (uint8_t)c; }
   U.multi_busy = 1;
   DT_SCAN_BEGIN();
   for (int i = 0; i < ns; i++) {                            // the services of group 0 first: each on its own, at its frequency or over its range
-    int at = U.fit_n++; U.fit_b[at] = (uint8_t)(0x80 | i); U.fit_s[at] = 0xFFFF; U.fit_i[at] = 0;   // no calibration until measured
+    int at = U.fit_n++; U.fit_b[at] = (uint8_t)(0x80 | i); U.fit_s[at] = 0xFFFF; U.fit_i[at] = 0; U.fit_done++;   // no calibration until measured
     if (DT_SCAN_STOPPED()) continue;
     const dt_svc_t *v = dt_svcg_at(0, i);
     freq_t fk = (freq_t)v->khz * 1000, lo = v->lo ? (freq_t)v->lo * 1000 : fk - fk / 100, hi = v->lo ? (freq_t)v->hi * 1000 : fk + fk / 100;
@@ -4072,6 +4081,7 @@ static void dt_fit_scan(void) {
     if (DT_SCAN_STOPPED()) break;
     if (dt_band_hidden(b)) continue;
     if (U.fit_grp && (b < dt_groups[U.fit_grp - 1].first || b >= dt_groups[U.fit_grp - 1].first + dt_groups[U.fit_grp - 1].count)) continue;
+    U.fit_done++;
     int slot = dt_band_cal_slot(b);
     if (slot < 0) { U.fit_nocal++; continue; }
     dt_render();
@@ -4098,7 +4108,13 @@ static void dt_fit_scan(void) {
 // interpolated between the two points. A hit within 0.2 percent of one already listed (bands that overlap) is the same one.
 // The list holds DT_LIST_MAX rows: when it is full the one with the worst SWR makes room, res_tot counts them all.
 static void dt_resl_add(uint8_t b, freq_t f, float r, float sw, int tol) {
-  for (int i = 0; i < U.res_n; i++) { freq_t d = f > U.res_f[i] ? f - U.res_f[i] : U.res_f[i] - f; if (d < f / tol) return; }
+  for (int i = 0; i < U.res_n; i++) {                        // two hits that close are one: the one with the better SWR stays
+    freq_t d = f > U.res_f[i] ? f - U.res_f[i] : U.res_f[i] - f;
+    if (d < f / tol) {
+      if (sw < U.res_swr[i] && tol != 50) { U.res_f[i] = f; U.res_b[i] = b; U.res_r[i] = (uint16_t)(r + 0.5f); U.res_swr[i] = sw; }
+      return;
+    }
+  }
   U.res_tot++;
   int n = U.res_n;
   if (n >= DT_LIST_MAX) {
@@ -4120,6 +4136,7 @@ static void dt_res_lo(int b, freq_t *lo, int *slot) {
 #endif
 }
 static void dt_resl_find(uint8_t b) {
+  int cross = 0;
   for (int k = 0; k + 1 < sweep_points; k++) {
     float x0 = reactance(k, measured[0][k]), x1 = reactance(k + 1, measured[0][k + 1]);
     if (!(x0 < 0 && x1 >= 0)) continue;
@@ -4128,15 +4145,17 @@ static void dt_resl_find(uint8_t b) {
     if (!(r >= 0 && r < 400.0f)) continue;
     float sw = swr(k, measured[0][k]) * (1 - t) + swr(k + 1, measured[0][k + 1]) * t;
     freq_t f0 = getFrequency(k), f1 = getFrequency(k + 1);
-    dt_resl_add(b, f0 + (freq_t)((float)(f1 - f0) * t), r, !(sw == sw) || sw > 99.0f ? 99.0f : sw, 500);
+    cross++;
+    dt_resl_add(b, f0 + (freq_t)((float)(f1 - f0) * t), r, !(sw == sw) || sw > 99.0f ? 99.0f : sw, 100);
   }
-  // A good match with no sign change of the reactance (a wide antenna on a high band): the SWR dip itself, when it is 2 or better
-  // and no resonance is listed within 2 percent of it
-  for (int k = 1; k + 1 < sweep_points; k++) {
+  // A good match with no sign change of the reactance anywhere in the band (a wide antenna on a high band): the one deepest SWR dip,
+  // when it is 2 or better. A band with a resonance needs none, and ripples are never listed one by one.
+  int kb = 0; float sb = 2.0f;
+  if (!cross) for (int k = 1; k + 1 < sweep_points; k++) {
     float s0 = swr(k - 1, measured[0][k - 1]), s1 = swr(k, measured[0][k]), s2 = swr(k + 1, measured[0][k + 1]);
-    if (!(s1 <= 2.0f && s1 <= s0 && s1 < s2)) continue;
-    dt_resl_add(b, getFrequency(k), resistance(k, measured[0][k]), s1, 50);
+    if (s1 <= sb && s1 <= s0 && s1 < s2) { sb = s1; kb = k; }
   }
+  if (kb) dt_resl_add(b, getFrequency(kb), resistance(kb, measured[0][kb]), sb, 50);
 }
 // Resonance List: every band that has its own calibration, one after the other (101 points each), the hits in order of frequency.
 static void dt_res_scan(void) {

@@ -1329,6 +1329,32 @@ static int dt_sim_litevna(void) {
     for (int k = 0; k < sweep_points; k++) { float complex g = (0.6f + 0.2f * (float)k / (float)sweep_points) * cexpf(-0.5f * I); measured[0][k][0] = crealf(g); measured[0][k][1] = cimagf(g); }
     U.res_n = 0; U.res_tot = 0; dt_resl_find(5);
     expect("a poor match (SWR over 2) with no crossing is not listed", U.res_n == 0);
+    // ripples: three dips of 1.6, 1.4 and 1.8 in one band, no crossing: only the deepest is listed
+    for (int k = 0; k < sweep_points; k++) {
+      float ph = 6.2831853f * 3.0f * (float)k / (float)sweep_points, gm = 0.30f + 0.04f * (1.0f - cosf(ph)) + 0.00015f * (float)k;     // |gamma| about 0.30 .. 0.38, three minima
+      float complex g = gm * cexpf(-0.5f * I);
+      measured[0][k][0] = crealf(g); measured[0][k][1] = cimagf(g);
+    }
+    U.res_n = 0; U.res_tot = 0; dt_resl_find(5);
+    expect("ripples: one dip per band, the deepest", U.res_n == 1 && U.res_swr[0] < 2.0f);
+    // a band with a real resonance gets no dip next to it
+    for (int k = 0; k < sweep_points; k++) {
+      float x = -50.0f + 100.0f * (float)k / (float)(sweep_points - 1);
+      float complex z = 40.0f + x * I, g = (z - 50) / (z + 50);
+      measured[0][k][0] = crealf(g); measured[0][k][1] = cimagf(g);
+    }
+    U.res_n = 0; U.res_tot = 0; dt_resl_find(5);
+    expect("a band with a resonance lists that and no dip", U.res_n == 1 && !(U.res_r[0] & 0x8000));
+    U.res_n = 0; U.res_tot = 0; dt_resl_add(6, 3428900000ULL, 34.0f, 1.5f, 100); dt_resl_add(6, 3439600000ULL, 33.0f, 1.4f, 100);
+    expect("two resonances 0.3 percent apart are one, the better SWR stays", U.res_n == 1 && U.res_tot == 1 && U.res_swr[0] < 1.45f);
+    U.res_n = 0; U.res_tot = 0; dt_resl_add(5, 14100000, 30.0f, 1.5f, 100); dt_resl_add(5, 14400000, 30.0f, 1.5f, 100);
+    expect("two resonances 2 percent apart stay two", U.res_n == 2);
+    U.res_n = 0; U.res_tot = 0; dt_resl_add(6, 2401000000ULL, 30.0f, 1.5f, 100); dt_resl_add(6, 436100000, 30.0f, 1.5f, 100); dt_go(V_RES, 0); dt_build_model();
+    expect("the rows say the unit: MHz and GHz", M.n_items == 2 && strstr(M.items[0].label, " GHz") && strstr(M.items[1].label, " MHz"));
+    U.res_n = 0; U.res_tot = 0;
+    dt_resl_add(8, 14175000, 20.0f, 1.3f, 100); dt_resl_add(10, 436100000, 30.0f, 2.0f, 50); dt_resl_add(DT_BAND_MW_FIRST, 2401000000ULL, 103.0f, 1.4f, 50);
+    dt_resl_add(DT_BAND_MW_FIRST + 1, 3429000000ULL, 34.0f, 1.5f, 100); dt_resl_add(DT_BAND_MW_FIRST + 2, 5537000000ULL, 33.0f, 1.5f, 100); dt_resl_add(DT_BAND_MW_FIRST + 3, 5770000000ULL, 25.0f, 1.6f, 50);
+    dt_go(V_RES, 0); dt_build_model(); dt_render(); shot("lv_res_units");
     { int b6 = DT_BAND_MW_FIRST + 2; freq_t lo = dt_band_lo(b6); int slot = dt_band_cal_slot(b6);
       expect("the band at 5.65 GHz is 6cm", !strcmp(dt_bands[b6].name, "6cm") && slot >= 0);
       dt_res_lo(b6, &lo, &slot);
@@ -1400,6 +1426,29 @@ static int dt_sim_litevna(void) {
     dt_render(); expect("...fits", !dt_gfx_overflow()); shot("lv_coax_nocal");
     keyl("CAL"); dt_back(); expect("BACK: Coax Test again", U.view == V_COAXT && !U.cal_ret); U.cx_err = 0; U.cx_step = 0; dt_go(V_CABLE, 0);
     slots[0] = s0; slots[1] = s1; slots[2] = s2; slot_used[0] = u0; slot_used[1] = u1; slot_used[2] = u2; dt_go(V_MENU, 0); }
+  printf("L5o. A row is drawn the same whether it is selected or not (same type, same text), in both languages\n");
+  { extern const dt_font_t *dt_fit_f[16]; extern int dt_fit_len[16];
+    int bad = 0, rows = 0;
+    for (int lang = 0; lang < 2; lang++) {
+      dt_lang = (uint8_t)lang;
+      static const struct { uint8_t v, g; } vs[] = { {V_MENU, 0}, {V_ADV, 0}, {V_SETTINGS, 0}, {V_SETTINGS, 1}, {V_SETTINGS, 2}, {V_SETTINGS, 3}, {V_SETTINGS, 4}, {V_BANDS, 0}, {V_GROUPS, 0}, {V_CAL_SETUP, 0}, {V_SVC, 0} };
+      for (unsigned k = 0; k < sizeof vs / sizeof vs[0]; k++) {
+        dt_go(vs[k].v, 0); U.set_g = vs[k].g; if (vs[k].v == V_BANDS) U.group = 0;
+        int off = dt_set_off();
+        U.sel = (uint8_t)off; dt_build_model(); int n = M.n_items; if (n > 14) n = 14;
+        const dt_font_t *f1[16]; int l1[16];
+        for (int r = 0; r < n; r++) { U.sel = (uint8_t)(off + r); dt_build_model(); dt_render(); f1[r] = dt_fit_f[r]; l1[r] = dt_fit_len[r]; }
+        for (int r = 0; r < n; r++) for (int s = 0; s < n; s++) {
+          if (s == r) continue;
+          U.sel = (uint8_t)(off + s); dt_build_model(); dt_render(); rows++;
+          if (dt_fit_f[r] != f1[r] || dt_fit_len[r] != l1[r]) { bad++; if (bad < 6) fprintf(stderr, "   row %d of view %d group %d lang %d: selected %p/%d, not %p/%d\n", r, vs[k].v, vs[k].g, lang, (void *)f1[r], l1[r], (void *)dt_fit_f[r], dt_fit_len[r]); }
+        }
+      }
+    }
+    dt_go(V_MENU, 0); U.set_g = 0; U.sel = 4; dt_build_model(); dt_render(); shot("lv_m46_sel"); U.sel = 0; dt_build_model(); dt_render(); shot("lv_m46_unsel");
+    dt_lang = 0; dt_go(V_MENU, 0);
+    char b[80]; snprintf(b, sizeof b, "no row changes its type or text when it is selected (%d checks)", rows);
+    expect(b, bad == 0 && rows > 200); }
   printf("L5m. Language: Settings > Language switches the texts to German and back, kept in the settings byte\n");
   { extern int dt_lang_table_ok(void);
     expect("the German table is sorted and in range", dt_lang_table_ok());
@@ -1475,6 +1524,10 @@ static int dt_sim_litevna(void) {
       expect("...every row from that group, in order", ok && !svc && U.fit_n > 0); }
     dt_render(); expect("...fits", !dt_gfx_overflow()); shot("lv_scan_group");
     for (int g = 1; g <= DT_GROUPS; g++) { keyl("GROUP"); dt_build_model(); dt_render(); expect("...every group fits, the title says which", !dt_gfx_overflow() && !strncmp(M.title, "SCAN: ", 6) && strlen(M.title) > 7); { char nm[24]; snprintf(nm, sizeof nm, "lv_scan_g%d", g); shot(nm); } expect("...and none of them is empty (RC / FPV too)", U.fit_n > 0); }
+    { uint8_t b0 = U.multi_busy, d0 = U.fit_done, a0 = U.fit_all; U.multi_busy = 1; U.fit_done = 12; U.fit_all = 33; dt_build_model();
+      expect("while it scans, every page says how far: SCANNING 12/33", !strcmp(M.title, "SCANNING 12/33")); dt_render(); shot("lv_scan_busy");
+      U.multi_busy = b0; U.fit_done = d0; U.fit_all = a0; dt_build_model();
+      expect("when it is done the title names the group again and the note says Done", !strncmp(M.title, "SCAN: ", 6) && (U.fit_n + U.fit_nocal <= 9 || (M.note && !strncmp(M.note, "Done: ", 6)))); }
     expect("GROUP goes round: all again", U.view == V_FIT && U.fit_grp == 0);
     dt_go(V_MENU, 0); dt_build_model(); expect("the menu shows the group or all", M.items[M_MULTI].value && !strcmp(M.items[M_MULTI].value, "all"));
     dt_go(V_FIT, 0); U.fit_grp = 1; U.fit_nocal = 0; dt_go(V_MENU, M_MULTI); dt_build_model(); expect("...and the group when one is set", !strcmp(M.items[M_MULTI].value, dt_groups[0].name)); U.fit_grp = 0;

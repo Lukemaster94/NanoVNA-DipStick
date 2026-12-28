@@ -534,6 +534,9 @@ static void rating(int x_right, int y, int s, int n) {
 
 #ifdef DT_LITEVNA
 // A list row's label in the big type if it fits in maxw, else the bold and then the plain body type, else cut short with a dot
+#ifdef DT_GFX_INSPECT
+const dt_font_t *dt_fit_f[16]; int dt_fit_len[16];
+#endif
 static const char *fit_label(const char *s, int maxw, const dt_font_t **f) {
   static const dt_font_t *fs[3] = {&dt_font_big, &dt_font_bodyb, &dt_font_body};
   for (int i = 0; i < 3; i++) if (dt_text_width(fs[i], s) <= maxw) { *f = fs[i]; return s; }
@@ -607,9 +610,12 @@ static void build_list(const dt_model_t *m, int row_h) {
 #endif
 #ifdef DT_LITEVNA
     {                                                 // a label that would run into the value (or its rating) gets a smaller type, then loses its end
-      int rr = DT_W - 14 - (sel ? 16 : 0);
+      int rr = DT_W - 14 - 16;                       // room for the arrow always: the same text and type, selected or not
       int lim = rr - x - (it->value ? dt_text_width(vf, it->value) + (it->stars ? 67 : 0) + 8 : 0);
       const dt_font_t *lf; const char *ll = fit_label(it->label, lim, &lf);
+#ifdef DT_GFX_INSPECT
+      if (i < 16) { dt_fit_f[i] = lf; dt_fit_len[i] = (int)strlen(ll); }   // simulator: the same row must be drawn the same selected or not
+#endif
       dt_text(x, y + (row_h - lf->height) / 2, lf, sel ? T->accent_text : T->text, DT_LEFT, ll);
     }
 #else
