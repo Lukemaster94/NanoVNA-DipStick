@@ -560,6 +560,14 @@ static void build_list(const dt_model_t *m, int row_h) {
 #else
   if (m->n_items * row_h > DT_KEYS_Y - DT_STATUS_H) row_h = (DT_KEYS_Y - DT_STATUS_H) / m->n_items;
 #endif
+#ifdef DT_LITEVNA
+  // The values on the right: 13 px when every row of the list keeps its big label beside it, else 11 px for the whole list
+  const dt_font_t *vf = &dt_font_body;
+  for (int i = 0; i < m->n_items; i++) {
+    const dt_item_t *vi = &m->items[i];
+    if (vi->value && 18 + (m->numbered ? 22 : 0) + dt_text_width(&dt_font_big, vi->label) + 8 + dt_text_width(&dt_font_body, vi->value) + (vi->stars ? 67 : 0) > DT_W - 14 - 16) vf = &dt_font_small;
+  }
+#endif
   char num[4];
   for (int i = 0; i < m->n_items; i++, y += row_h) {
 #ifdef DT_LITEVNA
@@ -594,7 +602,7 @@ static void build_list(const dt_model_t *m, int row_h) {
 #ifdef DT_LITEVNA
     {                                                 // a label that would run into the value (or its rating) gets a smaller type, then loses its end
       int rr = DT_W - 14 - (sel ? 16 : 0);
-      int lim = rr - x - (it->value ? dt_text_width(&dt_font_small, it->value) + (it->stars ? 67 : 0) + 8 : 0);
+      int lim = rr - x - (it->value ? dt_text_width(vf, it->value) + (it->stars ? 67 : 0) + 8 : 0);
       const dt_font_t *lf; const char *ll = fit_label(it->label, lim, &lf);
       dt_text(x, y + (row_h - lf->height) / 2, lf, sel ? T->accent_text : T->text, DT_LEFT, ll);
     }
@@ -639,8 +647,13 @@ static void build_list(const dt_model_t *m, int row_h) {
         vc = ck[th < DT_THEME_COUNT ? th : 0][it->value_warn == 4 ? 0 : it->value_warn == 2 ? 1 : it->value_warn == 3 ? 2 : 3];
       }
 #endif
+#ifdef DT_LITEVNA
+      dt_text(r, y + (row_h - vf->height) / 2, vf, vc, DT_RIGHT, it->value);
+      if (it->stars) rating(r - dt_text_width(vf, it->value) - 10, y + (row_h - 9) / 2, 9, it->stars);
+#else
       dt_text(r, y + (row_h - dt_font_small.height) / 2, &dt_font_small, vc, DT_RIGHT, it->value);
       if (it->stars) rating(r - dt_text_width(&dt_font_small, it->value) - 10, y + (row_h - 9) / 2, 9, it->stars);
+#endif
     }
   }
 #ifdef DT_LITEVNA
@@ -743,7 +756,11 @@ static void build_check(const dt_model_t *m) {
   // Hero row: big SWR
   int y = DT_STATUS_H, h = DT_HERO_H;
   highlight(y, h, T->accent);
+#ifdef DT_LITEVNA
+  dt_text(18, y + 3, &dt_font_small, T->muted, DT_LEFT, "SWR AT TARGET");   // higher: the big number sits 3 px higher too, for the power line under it
+#else
   dt_text(18, y + 8, &dt_font_small, T->muted, DT_LEFT, "SWR AT TARGET");
+#endif
   if (!(m->flags & DTM_VALID)) {
     dt_text(18, y + 40, &dt_font_big, T->muted, DT_LEFT, "Sweeping...");
   } else if (m->flags & DTM_OPEN) {
@@ -752,7 +769,11 @@ static void build_check(const dt_model_t *m) {
   } else {
     float ts = m->t_swr;                             // the big number: SWR where you'll operate
     if (ts < 9.995f) dt_fmt_fixed(b1, ts, 2); else strcpy(b1, "HI");
+#ifdef DT_LITEVNA
+    dt_text(14, y + 1, &dt_font_huge, DT_ROUGH(m) ? T->muted : T->strong, DT_LEFT, dt_strdup(b1));   // 3 px up: room for the power line under it
+#else
     dt_text(14, y + 4, &dt_font_huge, DT_ROUGH(m) ? T->muted : T->strong, DT_LEFT, dt_strdup(b1));
+#endif
     const char *tag; dt_color_t tc;
     if (DT_ROUGH(m))           { tag = "NO CAL"; tc = T->warn; }   // a number, but no verdict on it
     else if (m->flags & DTM_FLAT) { tag = "FLAT"; tc = T->warn; }
@@ -785,16 +806,16 @@ static void build_check(const dt_model_t *m) {
     if (!DT_ROUGH(m) && ts >= 1.0f && ts < 99.0f) {   // what the SWR means for the power: the rest goes back into the cable
       float g = (ts - 1.0f) / (ts + 1.0f);
       cat(dt_fmt_uint(b2, (uint32_t)((1.0f - g * g) * 100.0f)), " % reaches the antenna");   // rounded down: 100 only for a perfect match
-      dt_text(14, y + 69, &dt_font_small, T->text, DT_LEFT, dt_strdup(b2));
+      dt_text(14, y + 71, &dt_font_body, T->text, DT_LEFT, dt_strdup(b2));
     }
 #endif
     if (m->stars && !(m->flags & DTM_FLAT)) rating(DT_W - 14, y + 75, 14, m->stars);
   }
   y += h;
 #ifdef DT_LITEVNA
-  if (m->exp_msg) dt_text(14, y - 19, &dt_font_small, DT_NOTE_COLOR(m), DT_LEFT, m->exp_msg);
-  else if (m->cal_over) dt_text(14, y - 19, &dt_font_small, T->bad, DT_LEFT, "CHECK THE CAL: READINGS ABOVE 1");
-  else if (m->avg_n) { char *p = cat(b2, "AVERAGING "); p = dt_fmt_uint(p, m->avg_n); cat(p, " SWEEPS"); dt_text(14, y - 19, &dt_font_small, T->muted, DT_LEFT, dt_strdup(b2)); }   // HOLD is on: the hint for TO SD, then what it did
+  if (m->exp_msg) dt_text(14, y - 14, &dt_font_small, DT_NOTE_COLOR(m), DT_LEFT, m->exp_msg);
+  else if (m->cal_over) dt_text(14, y - 14, &dt_font_small, T->bad, DT_LEFT, "CHECK THE CAL: READINGS ABOVE 1");
+  else if (m->avg_n) { char *p = cat(b2, "AVERAGING "); p = dt_fmt_uint(p, m->avg_n); cat(p, " SWEEPS"); dt_text(14, y - 14, &dt_font_small, T->muted, DT_LEFT, dt_strdup(b2)); }   // HOLD is on: the hint for TO SD, then what it did
 #endif
   // Detail rows
   int rh = DT_CHECK_ROW_H;
@@ -871,8 +892,8 @@ static void build_check(const dt_model_t *m) {
   } else if (ok && !(m->flags & DTM_FLAT) && m->t_swr <= 1.2f) {
     check_mark(16, y + ah / 2 - 7, 14, 3, T->good);
     dt_text(40, y + (ah - dt_font_big.height) / 2, &dt_font_big, T->good, DT_LEFT, "GOOD MATCH");
-    dt_text(DT_W - 14, y + 7, &dt_font_small, T->muted, DT_RIGHT, "no trimming");
-    dt_text(DT_W - 14, y + 21, &dt_font_small, T->muted, DT_RIGHT, "needed");
+    dt_text(DT_W - 14, y + 3, &dt_font_body, T->muted, DT_RIGHT, "no trimming");
+    dt_text(DT_W - 14, y + 20, &dt_font_body, T->muted, DT_RIGHT, "needed");
 #endif
 #ifdef DT_ADVICE_GATE
   // A "dip" whose best SWR is still HI is only the lowest noisy point of an antenna that
@@ -897,13 +918,23 @@ static void build_check(const dt_model_t *m) {
     dt_text(tx, y + (ah - dt_font_big.height) / 2, &dt_font_big, dir ? T->accent_text : T->good, DT_LEFT, dt_strdup(line));
 #if !DT_SMALL        // 2.8": no room beside the hint
     if (m->flags & (DTM_DIP_BELOW | DTM_DIP_ABOVE)) {
+#ifdef DT_LITEVNA
+      dt_text(DT_W - 14, y + 3, &dt_font_body, T->muted, DT_RIGHT, "dip is outside");
+      dt_text(DT_W - 14, y + 20, &dt_font_body, T->muted, DT_RIGHT, "the sweep");
+#else
       dt_text(DT_W - 14, y + 7, &dt_font_small, T->muted, DT_RIGHT, "dip is outside");
       dt_text(DT_W - 14, y + 21, &dt_font_small, T->muted, DT_RIGHT, "the sweep");
+#endif
     } else if (dir) {
       dt_hz_t diff = m->f_dip > m->target ? m->f_dip - m->target : m->target - m->f_dip;
       char *p = cat(b2, "dip is "); dt_fmt_freq(p, diff);
+#ifdef DT_LITEVNA
+      dt_text(DT_W - 14, y + 3, &dt_font_body, T->muted, DT_RIGHT, dt_strdup(b2));
+      dt_text(DT_W - 14, y + 20, &dt_font_body, T->muted, DT_RIGHT, dir < 0 ? "below target" : "above target");
+#else
       dt_text(DT_W - 14, y + 7, &dt_font_small, T->muted, DT_RIGHT, dt_strdup(b2));
       dt_text(DT_W - 14, y + 21, &dt_font_small, T->muted, DT_RIGHT, dir < 0 ? "below target" : "above target");
+#endif
     }
 #endif
   } else if (ok) {
@@ -1190,17 +1221,37 @@ static void build_cal_step(const dt_model_t *m) {
     dt_text(18, y + (rh - dt_font_body.height) / 2, &dt_font_body, T->muted, DT_LEFT, dt_strdup(n));
     dt_text(40, y + (rh - dt_font_big.height) / 2, &dt_font_big, cur ? T->accent_text : done ? T->muted : T->text, DT_LEFT, cal_part[i]);
     if (cur && m->cal_busy)
+#ifdef DT_LITEVNA
+      dt_text(DT_W - 14, y + (rh - dt_font_body.height) / 2, &dt_font_body, T->accent_text, DT_RIGHT, "measuring...");
+#else
       dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->accent_text, DT_RIGHT, "measuring...");
+#endif
     else if (cur && m->cal_warn)
+#ifdef DT_LITEVNA
+      dt_text(DT_W - 14, y + (rh - dt_font_body.height) / 2, &dt_font_body, T->bad, DT_RIGHT, "check part");
+#else
       dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->bad, DT_RIGHT, "check part");
+#endif
     else if (cur) {
+#ifdef DT_LITEVNA
+      dt_text(DT_W - 14, y + (rh - dt_font_body.height) / 2, &dt_font_body, T->accent_text, DT_RIGHT, "now");
+#else
       dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->accent_text, DT_RIGHT, "now");
+#endif
       tri_right(DT_W - 44, y + rh / 2, 5, T->accent_text);
     } else if (done) {
+#ifdef DT_LITEVNA
+      dt_text(DT_W - 14, y + (rh - dt_font_body.height) / 2, &dt_font_body, T->good, DT_RIGHT, "done");
+#else
       dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->good, DT_RIGHT, "done");
+#endif
       check_mark(DT_W - 56, y + rh / 2 - 5, 10, 2, T->good);
     } else if (i == 2)
+#ifdef DT_LITEVNA
+      dt_text(DT_W - 14, y + (rh - dt_font_body.height) / 2, &dt_font_body, T->muted, DT_RIGHT, "50 " OHM);
+#else
       dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->muted, DT_RIGHT, "50 " OHM);
+#endif
   }
   if (m->cal_warn) {                               // body type: bodyb has capitals only
     int warn = m->cal_warn;
@@ -1292,25 +1343,49 @@ static void build_cal_step(const dt_model_t *m) {
     dt_text(18, y + (rh - dt_font_body.height) / 2, &dt_font_body, T->muted, DT_LEFT, dt_strdup(n));
     dt_text(40, y + (rh - dt_font_big.height) / 2, &dt_font_big, cur ? T->accent_text : done ? T->muted : T->text, DT_LEFT, cal_part[i]);
     if (cur && m->cal_busy)
+#ifdef DT_LITEVNA
+      dt_text(DT_W - 14, y + (rh - dt_font_body.height) / 2, &dt_font_body, T->accent_text, DT_RIGHT, "measuring...");
+#else
       dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->accent_text, DT_RIGHT, "measuring...");
+#endif
     else if (cur && m->cal_warn)
 #ifdef DT_S21
+#ifdef DT_LITEVNA
+      dt_text(DT_W - 14, y + (rh - dt_font_body.height) / 2, &dt_font_body, T->bad, DT_RIGHT, m->cal_thru ? "no signal" : "check part");
+#else
       dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->bad, DT_RIGHT, m->cal_thru ? "no signal" : "check part");
+#endif
+#else
+#ifdef DT_LITEVNA
+      dt_text(DT_W - 14, y + (rh - dt_font_body.height) / 2, &dt_font_body, T->bad, DT_RIGHT, "check part");
 #else
       dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->bad, DT_RIGHT, "check part");
 #endif
+#endif
     else if (cur) {
 #ifdef DT_LITEVNA
-      dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->accent_text, DT_RIGHT, done ? "again" : "now");
+      dt_text(DT_W - 14, y + (rh - dt_font_body.height) / 2, &dt_font_body, T->accent_text, DT_RIGHT, done ? "again" : "now");
+#else
+#ifdef DT_LITEVNA
+      dt_text(DT_W - 14, y + (rh - dt_font_body.height) / 2, &dt_font_body, T->accent_text, DT_RIGHT, "now");
 #else
       dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->accent_text, DT_RIGHT, "now");
 #endif
+#endif
       tri_right(DT_W - 48, y + rh / 2, 5, T->accent_text);
     } else if (done) {
+#ifdef DT_LITEVNA
+      dt_text(DT_W - 14, y + (rh - dt_font_body.height) / 2, &dt_font_body, T->good, DT_RIGHT, "done");
+#else
       dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->good, DT_RIGHT, "done");
+#endif
       check_mark(DT_W - 60, y + rh / 2 - 5, 10, 2, T->good);
     } else if (i == 2)
+#ifdef DT_LITEVNA
+      dt_text(DT_W - 14, y + (rh - dt_font_body.height) / 2, &dt_font_body, T->muted, DT_RIGHT, "50 " OHM);
+#else
       dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->muted, DT_RIGHT, "50 " OHM);
+#endif
   }
   y += 18;
 #ifdef DT_S21
@@ -1700,13 +1775,25 @@ static void chart_frame(const dt_model_t *m) {
   char b[16];
 #ifdef DT_FREQ64
   bool ghz = axis_ghz(m);
+#ifdef DT_LITEVNA
+  axis_fmt(b, m->f0, ghz); dt_text(x0, y0 + h + 4, &dt_font_body, T->muted, DT_LEFT, dt_strdup(b));
+  dt_text(DT_W / 2, y0 + h + 4, &dt_font_body, T->muted, DT_CENTER, ghz ? "GHz" : "MHz");
+  axis_fmt(b, m->f1, ghz); dt_text(x0 + w, y0 + h + 4, &dt_font_body, T->muted, DT_RIGHT, dt_strdup(b));
+#else
   axis_fmt(b, m->f0, ghz); dt_text(x0, y0 + h + 4, &dt_font_small, T->muted, DT_LEFT, dt_strdup(b));
   dt_text(DT_W / 2, y0 + h + 4, &dt_font_small, T->muted, DT_CENTER, ghz ? "GHz" : "MHz");
   axis_fmt(b, m->f1, ghz); dt_text(x0 + w, y0 + h + 4, &dt_font_small, T->muted, DT_RIGHT, dt_strdup(b));
+#endif
+#else
+#ifdef DT_LITEVNA
+  dt_fmt_fixed(b, m->f0 / 1e6f, 3); dt_text(x0, y0 + h + 4, &dt_font_body, T->muted, DT_LEFT, dt_strdup(b));
+  dt_text(DT_W / 2, y0 + h + 4, &dt_font_body, T->muted, DT_CENTER, "MHz");
+  dt_fmt_fixed(b, m->f1 / 1e6f, 3); dt_text(x0 + w, y0 + h + 4, &dt_font_body, T->muted, DT_RIGHT, dt_strdup(b));
 #else
   dt_fmt_fixed(b, m->f0 / 1e6f, 3); dt_text(x0, y0 + h + 4, &dt_font_small, T->muted, DT_LEFT, dt_strdup(b));
   dt_text(DT_W / 2, y0 + h + 4, &dt_font_small, T->muted, DT_CENTER, "MHz");
   dt_fmt_fixed(b, m->f1 / 1e6f, 3); dt_text(x0 + w, y0 + h + 4, &dt_font_small, T->muted, DT_RIGHT, dt_strdup(b));
+#endif
 #endif
 }
 
