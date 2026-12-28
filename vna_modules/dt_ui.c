@@ -321,8 +321,9 @@ static struct {
 #ifdef DT_SCAN_GROUPS
   uint8_t scan_pick;                   // V_GROUPS lists the groups for the multi-band scan: 1 from the menu, 2 from the scan
 #endif
+  uint8_t set_g;                       // Settings: 0 the four groups, else the settings of group set_g - 1
   uint8_t svc_g;                       // Radio Services: 0 the groups, else the services of group svc_g - 1
-  freq_t  res_f[8]; uint16_t res_r[8]; float res_swr[8]; uint8_t res_n, res_nocal;   // Resonance List: frequency, resistance (ohm), SWR, rows used, 1 = no calibration
+  freq_t  res_f[DT_LIST_MAX]; uint16_t res_r[DT_LIST_MAX]; float res_swr[DT_LIST_MAX]; uint8_t res_b[DT_LIST_MAX], res_n, res_nocal, res_cur; uint16_t res_tot;   // Resonance List: frequency, resistance (ohm), SWR, rows used, 1 = no calibration
   uint8_t fit_b[DT_MULTI_MAX], fit_n, fit_nocal;   // Which Bands Fit?: band (0x80 + n: service n), rows used, bands left out for want of a calibration
   uint8_t multi_state[DT_MULTI_MAX];   // 0 not scanned, 1 measured, 2 no calibration, 3 scanning
   float   multi_swr[DT_MULTI_MAX];
@@ -552,6 +553,18 @@ static bool dt_cx_vf_ok(void);
 #define DT_CONN_SET(n) do { } while (0)
 #define DT_CONN_ON 0
 #endif
+#ifdef DT_LITEVNA
+// Settings on the LiteVNA 64: four groups, each opens with tall rows (twelve rows in one list were 22 px high). U.sel is the setting
+// itself (S_...) inside a group and the group's number on the overview. The groups are runs of the S_ numbers.
+static const uint8_t dt_set_lo[5] = { S_THEME, S_REF, S_SETS, S_DFU, S_COUNT };
+static int dt_set_grp(int s) { int g = 0; while (g < 3 && s >= dt_set_lo[g + 1]) g++; return g; }
+static int dt_set_off(void) { return U.view == V_SETTINGS && U.set_g ? dt_set_lo[U.set_g - 1] : 0; }
+#define DT_SET_OFF() dt_set_off()
+static int dt_set_len(void) { return U.set_g ? dt_set_lo[U.set_g] - dt_set_lo[U.set_g - 1] : 4; }
+#endif
+#ifndef DT_LITEVNA
+#define DT_SET_OFF() 0
+#endif
 static void dt_go(uint8_t view, uint8_t sel) {
 #ifdef DT_LITEVNA
   if (view != V_KEYPAD && view != V_HELP) dt_avg_block = view == V_TUNE || (view == V_CHART && U.chart == DT_CHART_FAULT);   // Tune and Cable Fault want a quick reaction: no averaging there
@@ -597,6 +610,9 @@ static void dt_go(uint8_t view, uint8_t sel) {
   U.clr_armed = 0;
 #endif
   U.sd_armed = 0; U.dfu_armed = 0;                 // Settings: "press again" does not outlive the screen
+#ifdef DT_LITEVNA
+  if (view == V_SETTINGS) U.set_g = sel < S_COUNT ? (uint8_t)(dt_set_grp(sel) + 1) : 0;   // a setting: its group; the main menu then asks for the overview
+#endif
   U.view = view;
   U.sel = sel;
   U.dirty = true;
@@ -1360,7 +1376,7 @@ static const char *dt_help_text(uint8_t view) {
 #endif
   case V_SETTINGS: return
 #ifdef DT_LITEVNA
-                          "#SETTINGS\nThe text under the list explains the marked setting. Tap a row or press CHANGE to step it.\n"
+                          "#SETTINGS\nPick a group, then tap a row or press CHANGE to step a setting. The text under the list explains the marked one.\n"
                           "#REFERENCE\n75 " OHM " for TV coax. Calibrate with your usual 50 " OHM " LOAD.\n"
                           "#COUNTRY / REGION\nSets band edges, MODE targets and the Radio Services list.\n"
                           "#AVERAGING\nOff, 2, 4 or 8 sweeps: steadier, slower.\n"
@@ -2156,6 +2172,23 @@ static void dt_build_model(void) {
     break;
   }
   case V_SETTINGS: {
+#ifdef DT_LITEVNA
+    if (!U.set_g) {
+      static const char *const gn[4] = {"Display and controls", "Measuring", "SD card", "Device"};
+      static const char *const gi[4] = {"Theme, brightness, screen, jog direction, touch calibration.", "Reference impedance, country, averaging, port extension.", "Calibration sets and a backup of the whole unit on the SD card.", "Firmware update and About."};
+      static char cnt[4][12];
+      M.screen = DT_SCR_LIST; M.title = "SETTINGS";
+      for (int g = 0; g < 4; g++) {
+        M.items[g].label = gn[g];
+        char *t = dt_fmt_uint(cnt[g], (uint32_t)(dt_set_lo[g + 1] - dt_set_lo[g])); strcpy(t, dt_set_lo[g + 1] - dt_set_lo[g] == 1 ? " setting" : " settings");
+        M.items[g].value = cnt[g];
+      }
+      M.n_items = 4;
+      M.note = U.sel < 4 ? gi[U.sel] : gi[0]; M.note_tight = 1;
+      dt_set_keys("MENU", "UP", "DOWN", "OPEN");
+      break;
+    }
+#endif
     static char bright[8];
     char *p = dt_fmt_uint(bright, config._brightness); p[0] = '%'; p[1] = 0;
     M.screen = DT_SCR_LIST; M.title = "SETTINGS";
@@ -2203,14 +2236,13 @@ static void dt_build_model(void) {
     M.items[S_DFU].label = "Firmware update";       M.items[S_DFU].value = U.dfu_armed ? "press again" : "DFU mode";
     M.items[S_DFU].value_warn = U.dfu_armed;
     M.items[S_ABOUT].label = "About";
-    M.n_items = S_COUNT;
 #ifdef DT_LITEVNA
+    { int lo = dt_set_lo[U.set_g - 1], n = dt_set_len();           // only this group's rows, from the top, and tall
+      memmove(&M.items[0], &M.items[lo], (size_t)n * sizeof M.items[0]);
+      M.n_items = n; M.sel = (uint8_t)(U.sel - lo); }
     M.note_tight = 1; M.note_rows = DT_SETTINGS_NOTE_ROWS;   // the same rows whatever is marked: they do not jump under the finger when the note appears
-    M.sect_n = 4;
-    M.sect_at[0] = S_THEME; M.sect_name[0] = "DISPLAY AND CONTROLS";
-    M.sect_at[1] = S_REF;   M.sect_name[1] = "MEASURING";
-    M.sect_at[2] = S_SETS;  M.sect_name[2] = "SD CARD";
-    M.sect_at[3] = S_DFU;   M.sect_name[3] = "DEVICE";
+#else
+    M.n_items = S_COUNT;
 #endif
     M.note =
 #ifdef DT_CAL_SETS
@@ -2663,20 +2695,29 @@ static void dt_build_model(void) {
     break;
   }
   case V_RES: {
-    static char rl[8][14];
+    static char rl[DT_LIST_MAX][24], rv[DT_LIST_MAX][20], rn[96];
     M.screen = DT_SCR_LIST; M.title = "RESONANCE LIST";
     for (int i = 0; i < U.res_n; i++) {
-      char *t; dt_fmt_fx(rl[i], U.res_f[i], 1, 4);
+      char *t = rl[i]; strcpy(t, dt_bands[U.res_b[i]].name); t += strlen(t); *t++ = ' '; dt_fmt_fx(t, U.res_f[i], 2, 4);
       M.items[i].label = rl[i];
-      t = dt_multi_txt[i]; *t++ = 'R'; *t++ = ' '; t = dt_fmt_uint(t, U.res_r[i]); *t++ = ' '; *t++ = ' '; *t++ = 'S'; *t++ = 'W'; *t++ = 'R'; *t++ = ' ';
+      t = rv[i]; *t++ = 'R'; *t++ = ' '; t = dt_fmt_uint(t, U.res_r[i]); *t++ = ' '; *t++ = ' '; strcpy(t, "SWR "); t += 4;
       dt_fmt_fixed(t, U.res_swr[i] < 9.99f ? U.res_swr[i] : 9.99f, 1);
-      M.items[i].value = dt_multi_txt[i];
+      M.items[i].value = rv[i];
       M.items[i].value_good = U.res_swr[i] <= DT_SWR_GOOD;
       M.items[i].value_warn = U.res_swr[i] > DT_SWR_FAIR ? 9 : U.res_swr[i] > DT_SWR_GOOD ? 1 : 0;
     }
     M.n_items = U.res_n;
-    if (!U.res_n) { M.items[0].label = U.res_nocal ? "No calibration" : "None found"; M.items[0].value = U.res_nocal ? "CALIBRATE" : NULL; M.items[0].value_warn = U.res_nocal ? 1 : 0; M.n_items = 1; }
-    M.note = U.multi_busy ? DT_SCANNING_NOTE : U.res_n ? "Where the reactance is zero. Tap one to check the antenna there." : U.res_nocal ? "Calibrate first." : "No resonance in the calibrated range.";
+    if (!U.res_n && !U.multi_busy) { M.items[0].label = U.res_nocal ? "No calibration" : "None found"; M.items[0].value = U.res_nocal ? "CALIBRATE" : NULL; M.items[0].value_warn = U.res_nocal ? 1 : 0; M.n_items = 1; }
+    if (!U.res_n && U.multi_busy) { M.items[0].label = "Scanning..."; M.items[0].value = NULL; M.n_items = 1; }
+    if (U.multi_busy) { strcpy(rn, "Scanning "); strcat(rn, dt_bands[U.res_cur].name);
+#ifdef DT_SCAN_BEGIN
+      strcat(rn, ". Touch or press to stop.");
+#else
+      strcat(rn, "...");
+#endif
+      M.note = rn; }
+    else if (U.res_n && U.res_tot > U.res_n) { char *t = dt_fmt_uint(rn, U.res_n); strcpy(t, " best of "); t = dt_fmt_uint(t + 9, U.res_tot); strcpy(t, " resonances shown. Pick a band to see the rest."); M.note = rn; }
+    else M.note = U.res_n ? "Where the reactance is zero, band by band. Tap one to check the antenna there." : U.res_nocal ? "Calibrate first." : "No resonance in the calibrated bands.";
     M.note_tight = 1;
     dt_set_keys("BACK", "SCAN", NULL, "OPEN");
     break;
@@ -3906,39 +3947,70 @@ static void dt_fit_scan(void) {
   if (dt_band >= 0) dt_select_band(dt_band);
   U.sel = 0; U.dirty = true;
 }
-static void dt_resl_find(void) {
-  U.res_n = 0;
-  for (int k = 0; k + 1 < sweep_points && U.res_n < 8; k++) {
+// One band's sweep: every point where the reactance crosses zero upwards (series resonance) with a resistance under 400 ohm
+// (a folded dipole is about 300; a parallel resonance crosses downwards and is never listed). Frequency, R and SWR are
+// interpolated between the two points. A hit within 0.2 percent of one already listed (bands that overlap) is the same one.
+// The list holds DT_LIST_MAX rows: when it is full the one with the worst SWR makes room, res_tot counts them all.
+static void dt_resl_add(uint8_t b, freq_t f, float r, float sw) {
+  for (int i = 0; i < U.res_n; i++) { freq_t d = f > U.res_f[i] ? f - U.res_f[i] : U.res_f[i] - f; if (d < f / 500) return; }
+  U.res_tot++;
+  int n = U.res_n;
+  if (n >= DT_LIST_MAX) {
+    int w = 0;
+    for (int i = 1; i < n; i++) if (U.res_swr[i] > U.res_swr[w]) w = i;
+    if (U.res_swr[w] <= sw) return;
+    n = w;
+  } else U.res_n++;
+  U.res_f[n] = f; U.res_b[n] = b; U.res_r[n] = (uint16_t)(r + 0.5f); U.res_swr[n] = sw;
+}
+static void dt_resl_find(uint8_t b) {
+  for (int k = 0; k + 1 < sweep_points; k++) {
     float x0 = reactance(k, measured[0][k]), x1 = reactance(k + 1, measured[0][k + 1]);
     if (!(x0 < 0 && x1 >= 0)) continue;
     float t = -x0 / (x1 - x0);
     float r = resistance(k, measured[0][k]) * (1 - t) + resistance(k + 1, measured[0][k + 1]) * t;
-    if (!(r >= 0 && r < 200.0f)) continue;
+    if (!(r >= 0 && r < 400.0f)) continue;
     float sw = swr(k, measured[0][k]) * (1 - t) + swr(k + 1, measured[0][k + 1]) * t;
     freq_t f0 = getFrequency(k), f1 = getFrequency(k + 1);
-    int n = U.res_n++;
-    U.res_f[n] = f0 + (freq_t)((float)(f1 - f0) * t);
-    U.res_r[n] = (uint16_t)(r + 0.5f);
-    U.res_swr[n] = !(sw == sw) || sw > 99.0f ? 99.0f : sw;
+    dt_resl_add(b, f0 + (freq_t)((float)(f1 - f0) * t), r, !(sw == sw) || sw > 99.0f ? 99.0f : sw);
   }
 }
-// Resonance List: the whole calibrated range of the band in use, every point where the reactance crosses zero upwards
-// (series resonance) with a resistance under 200 ohm. Frequency, R and SWR are interpolated between the two points.
+// Resonance List: every band that has its own calibration, one after the other (101 points each), the hits in order of frequency.
 static void dt_res_scan(void) {
-  U.res_n = 0; U.res_nocal = 0;
-  int s = dt_band >= 0 ? dt_band_cal_slot(dt_band) : -1;
-  if (s < 0) s = dt_any_cal_slot();
-  if (s < 0) { U.res_nocal = 1; U.sel = 0; U.dirty = true; return; }
+  int loaded = -1;
+  U.res_n = 0; U.res_nocal = 0; U.res_tot = 0;
   U.multi_busy = 1;
   DT_SCAN_BEGIN();
-  dt_render();
-  load_properties(s);
-  dt_sweep_now(cal_frequency0, cal_frequency1, SWEEP_POINTS_MAX);
-  bool stopped = DT_SCAN_STOPPED();
+#ifdef DT_BAND_RC_FIRST
+  const int last = DT_BAND_RC_FIRST;
+#else
+  const int last = DT_BAND_COUNT;
+#endif
+  int done = 0;
+  for (int b = 0; b < last; b++) {
+    if (DT_SCAN_STOPPED()) break;
+    if (dt_band_hidden(b)) continue;
+    int slot = dt_band_cal_slot(b);
+    if (slot < 0) continue;
+    U.res_cur = (uint8_t)b; U.dirty = true;
+    dt_render();
+    if (slot != loaded) { load_properties(slot); loaded = slot; }
+    dt_sweep_now(dt_band_lo(b), dt_band_hi(b), SWEEP_POINTS_MAX);
+    if (DT_SCAN_STOPPED()) break;
+    dt_resl_find((uint8_t)b);
+    done++;
+  }
   DT_SCAN_END();
   U.multi_busy = 0;
   last_button = 0;
-  if (!stopped) dt_resl_find();
+  if (!done && !U.res_n) U.res_nocal = 1;                 // no band has a calibration
+  for (int i = 1; i < U.res_n; i++)                       // in order of frequency
+    for (int j = i; j > 0 && U.res_f[j] < U.res_f[j - 1]; j--) {
+      freq_t f = U.res_f[j]; U.res_f[j] = U.res_f[j - 1]; U.res_f[j - 1] = f;
+      uint16_t r = U.res_r[j]; U.res_r[j] = U.res_r[j - 1]; U.res_r[j - 1] = r;
+      float sw = U.res_swr[j]; U.res_swr[j] = U.res_swr[j - 1]; U.res_swr[j - 1] = sw;
+      uint8_t bb = U.res_b[j]; U.res_b[j] = U.res_b[j - 1]; U.res_b[j - 1] = bb;
+    }
   if (dt_band >= 0) dt_select_band(dt_band);
   U.sel = 0; U.dirty = true;
 }
@@ -4304,7 +4376,11 @@ static int dt_list_len(void) {
     case V_BANDS:     return dt_groups[U.group].count;
 #endif
     case V_CAL_SETUP: return dt_band >= 0 ? DT_CAL_PRESETS + 1 : DT_CAL_PRESETS;
+#ifdef DT_LITEVNA
+    case V_SETTINGS:  return dt_set_len();
+#else
     case V_SETTINGS:  return S_COUNT;
+#endif
 #ifdef DT_CAL_SETS
     case V_SETS:      return 6;                   // the four sets, the old backup and the whole backup
 #endif
@@ -4470,7 +4546,11 @@ static void dt_back(void) {
 #endif
       break;
     case V_CAL_DONE:  dt_go(V_MENU, M_CHECK); break;
+#ifdef DT_LITEVNA
+    case V_SETTINGS:  if (U.set_g) { int g = U.set_g - 1; dt_go(V_SETTINGS, 0); U.set_g = 0; U.sel = (uint8_t)g; } else dt_go(V_MENU, M_SETTINGS); break;
+#else
     case V_SETTINGS:  dt_go(V_MENU, M_SETTINGS); break;
+#endif
 #ifdef DT_CAL_SETS
     case V_SETS:      dt_go(V_SETTINGS, S_SETS); break;
 #endif
@@ -5477,7 +5557,11 @@ static void dt_select(void) {
 #else
       case M_CAL:      dt_go(V_CAL_SETUP, 0); break;
 #endif
-      case M_SETTINGS: dt_go(V_SETTINGS, 0); break;
+      case M_SETTINGS: dt_go(V_SETTINGS, 0);
+#ifdef DT_LITEVNA
+                       U.set_g = 0;                // the four groups first
+#endif
+                       break;
       case M_SWR:      U.chart_adv = 0; dt_chart_open(DT_CHART_SWR); break;
       case M_ADV:      dt_go(V_ADV, 0); break;
     }
@@ -5573,6 +5657,9 @@ static void dt_select(void) {
   case V_CAL_STEP:  if (!U.cal_busy) dt_cal_measure(); break;
   case V_CAL_DONE:  dt_open_check(); break;
   case V_SETTINGS:
+#ifdef DT_LITEVNA
+    if (!U.set_g) { if (U.sel < 4) { int g = U.sel; U.set_g = (uint8_t)(g + 1); U.sel = dt_set_lo[g]; U.dirty = true; } return; }   // a group opens
+#endif
     switch (U.sel) {
       case S_THEME:  DT_CFG_THEME = (DT_CFG_THEME & 0xF0) | ((DT_THEME_IDX + 1) % DT_THEME_COUNT); break;
       case S_BRIGHT: config._brightness = config._brightness >= 100 ? 25 : config._brightness + 25 - config._brightness % 25;
@@ -5779,7 +5866,11 @@ static void dt_move(int dir) {
 #ifdef DT_CAL_EVERYTHING
   U.clr_armed = 0;
 #endif
+#ifdef DT_LITEVNA
+  { int off = dt_set_off(); U.sel = (uint8_t)(off + (U.sel - off + n + (dir > 0 ? 1 : -1)) % n); }   // inside a Settings group
+#else
   U.sel = (U.sel + n + (dir > 0 ? 1 : -1)) % n;
+#endif
   U.dirty = true;
 }
 
@@ -6245,14 +6336,18 @@ static void dt_touch(int lx, int ly) {
     int i = (y - DT_STATUS_H) / row_h;
     if (i < dt_list_len()) {
 #if !defined(DT_V2) || defined(DT_LITEVNA)             // the H4 first; the ports get it with their next builds
-      if (i != U.sel) {                              // a tap on another row: "press again" does not follow it (#228)
+      if (i + DT_SET_OFF() != U.sel) {               // a tap on another row: "press again" does not follow it (#228)
         U.del_armed = 0; U.sd_armed = 0; U.sd_msg = NULL; U.dfu_armed = 0; U.cal_armed = 0; DT_SETS_RESET
 #ifdef DT_CAL_EVERYTHING
         U.clr_armed = 0;
 #endif
       }
 #endif
+#ifdef DT_LITEVNA
+      U.sel = (uint8_t)(i + dt_set_off()); dt_select();
+#else
       U.sel = i; dt_select();
+#endif
     }
     return;
   }

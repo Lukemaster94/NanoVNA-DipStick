@@ -766,7 +766,7 @@ static void build_check(const dt_model_t *m) {
             ts <= 1.5f ? "under 1.5 : 1" : ts <= 2.0f ? "under 2 : 1" : "over 2 : 1");
 #endif
 #ifdef DT_LITEVNA
-    if (!DT_ROUGH(m) && !(m->flags & DTM_FLAT) && ts >= 1.0f && ts < 99.0f) {   // what the SWR means for the power: the rest goes back into the cable
+    if (!DT_ROUGH(m) && ts >= 1.0f && ts < 99.0f) {   // what the SWR means for the power: the rest goes back into the cable
       float g = (ts - 1.0f) / (ts + 1.0f);
       cat(dt_fmt_uint(b2, (uint32_t)((1.0f - g * g) * 100.0f)), " % reaches the antenna");   // rounded down: 100 only for a perfect match
       dt_text(14, y + 69, &dt_font_small, T->text, DT_LEFT, dt_strdup(b2));

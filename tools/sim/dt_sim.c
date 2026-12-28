@@ -1265,17 +1265,23 @@ static int dt_sim_litevna(void) {
     dt_res_open(); dt_build_model();
     expect("it opens its screen; a perfect load has no resonance", U.view == V_RES && U.res_n == 0 && M.n_items == 1 && !strcmp(M.items[0].label, "None found"));
     dt_render(); expect("the empty list fits", !dt_gfx_overflow());
-    // a line of points: R 20 ohm and X rising from -50 to +50, and a second crossing with R 300 (a harmonic: left out)
+    // a line of points: R 20 ohm and X rising from -50 to +50, and a second crossing with R 600 (a harmonic: left out)
     for (int k = 0; k < sweep_points; k++) {
       float x = -50.0f + 100.0f * (float)k / (float)(sweep_points - 1), r = 20.0f;
-      if (k > sweep_points * 3 / 4) { r = 300.0f; x = -40.0f + 160.0f * (float)(k - sweep_points * 3 / 4) / (float)(sweep_points / 4); }
+      if (k > sweep_points * 3 / 4) { r = 600.0f; x = -40.0f + 160.0f * (float)(k - sweep_points * 3 / 4) / (float)(sweep_points / 4); }
       float complex z = r + x * I, g = (z - 50) / (z + 50);
       measured[0][k][0] = crealf(g); measured[0][k][1] = cimagf(g);
     }
-    dt_resl_find(); dt_build_model();
-    expect("one resonance found, the 300 ohm crossing is left out", U.res_n == 1 && U.res_r[0] >= 19 && U.res_r[0] <= 21);
+    U.res_n = 0; U.res_tot = 0; dt_resl_find(5); dt_build_model();
+    expect("one resonance found, the 600 ohm crossing is left out", U.res_n == 1 && U.res_r[0] >= 19 && U.res_r[0] <= 21);
     expect("it sits in the middle of the range", U.res_f[0] > getFrequency(sweep_points / 3) && U.res_f[0] < getFrequency(sweep_points * 2 / 3));
-    expect("the row names the frequency, R and SWR", M.n_items == 1 && strstr(M.items[0].label, "MHz") && strstr(M.items[0].value, "R 20") && strstr(M.items[0].value, "SWR 2.5"));
+    expect("the row names the band, the frequency, R and SWR", M.n_items == 1 && !strncmp(M.items[0].label, dt_bands[5].name, strlen(dt_bands[5].name)) && strstr(M.items[0].label, "14.17") && strstr(M.items[0].value, "R 20") && strstr(M.items[0].value, "SWR 2.5"));
+    dt_resl_find(5); expect("the same hit from an overlapping band is listed once", U.res_n == 1 && U.res_tot == 1);
+    for (int i = 0; i < 20; i++) dt_resl_add(7, 1000000 * (uint32_t)(i + 2) + 123456u, 30.0f, 1.2f + 0.1f * (float)i);
+    dt_build_model();
+    expect("a full list keeps 14 rows and counts all of them", U.res_n == DT_LIST_MAX && U.res_tot == 21 && strstr(M.note, "best of 21"));
+    dt_render(); expect("the full list fits", !dt_gfx_overflow()); shot("lv_res_full");
+    U.res_n = 0; U.res_tot = 0; dt_resl_find(5); dt_build_model();
     dt_render(); expect("the list fits", !dt_gfx_overflow()); shot("lv_res");
     U.sel = 0; dt_select();
     expect("a tap opens Antenna Check", U.view == V_CHECK);
@@ -1295,6 +1301,22 @@ static int dt_sim_litevna(void) {
       for (int k = 0; k < sweep_points; k++) { measured[0][k][0] = (k % 8 == 0) ? 1.3f : 0.4f; measured[0][k][1] = 0; } (void)seed; }
     dt_sweep_fresh = true; dt_ui_draw(REDRAW_PLOT); dt_build_model();
     expect("a few bad points (one in eight) raise no alarm", !M.cal_over);
+  }
+  printf("L5h2. The power line on Antenna Check: every calibrated band, flat or not\n");
+  {
+    int shown = 0, calibrated = 0, flat = 0, bad = 0;
+    lv_cal(0); lv_cal(2);
+    for (int b = 0; b < DT_BAND_COUNT; b++) {
+      if (dt_band_hidden(b)) continue;
+      dt_select_band(b); dt_band = b; dt_go(V_CHECK, 0); loop_once(); dt_build_model(); dt_render();
+      if (M.cal != 1 || !(M.flags & DTM_VALID) || (M.flags & DTM_OPEN)) continue;
+      calibrated++; flat += (M.flags & DTM_FLAT) != 0;
+      int x, y, w, h; const char *t; int has = 0;
+      for (int i = 0; dt_gfx_inspect(i, &x, &y, &w, &h, &t) >= 0; i++) if (t && strstr(t, "% reaches the antenna")) has = 1;
+      if (has) shown++; else bad++;
+    }
+    char b2[100]; snprintf(b2, sizeof b2, "the power line shows on all %d calibrated bands (%d of them flat), %d without", calibrated, flat, bad);
+    expect(b2, calibrated > 0 && !bad && shown == calibrated);
   }
   printf("L5g. Bands this country does not have are never used by name or by BAND\n");
   {
@@ -1349,7 +1371,7 @@ static int dt_sim_litevna(void) {
       for (int y = DT_STATUS_H; y <= DT_KEYS_Y; y++) { int on = y < DT_KEYS_Y && fb[y][5][0] + fb[y][5][1] + fb[y][5][2] > 120 && fb[y][5][0] == fb[y - 1][5][0] && fb[y][5][2] == fb[y - 1][5][2];
         if (on && !bl) bs = y; if (on) bl++; if (!on && bl) { if (bl > y1 - y0) { y0 = bs; y1 = bs + bl; } bl = 0; } }
       snprintf(b, sizeof b, "the highlighted row is %d to %d (%d px)", y0, y1, y1 - y0);
-      expect(b, y0 > 0 && y1 > y0 && y1 - y0 < 36);
+      expect(b, y0 > 0 && y1 > y0 && y1 - y0 >= 36);   // a group's rows are tall: they are easy to hit
       unsigned char c3 = config._reserved[3];
       tap(160, y1 + (y1 - y0) / 2);
       expect("a tap in the middle of the row under it selects that row, not one further down", U.view == V_SETTINGS && U.sel == S_AVG);
@@ -1434,15 +1456,30 @@ static int dt_sim_litevna(void) {
     #undef SCREEN_HAS
   }
   printf("L6. Settings: a dimmable backlight, no SD card, no generator chip\n");
-  dt_go(V_SETTINGS, 0); dt_build_model(); shot("lv_settings");
-  { int bad = 0, bright = -1;
-    for (int i = 0; i < M.n_items; i++) {
-      if ((strstr(M.items[i].label, "SD") && strcmp(M.items[i].label, "Cal sets on SD")) || !strcmp(M.items[i].label, "Generator chip") || strstr(M.items[i].label, "Back up") || strstr(M.items[i].label, "Restore")) bad++;
-      if (!strcmp(M.items[i].label, "Brightness")) bright = i;
+  dt_go(V_SETTINGS, 0); U.set_g = 0; dt_build_model(); dt_render(); shot("lv_settings");
+  expect("Settings opens on four groups", M.n_items == 4 && !strcmp(M.items[0].label, "Display and controls") && !strcmp(M.items[3].label, "Device"));
+  { int bad = 0, bright = -1, total = 0;
+    for (int g = 0; g < 4; g++) {
+      dt_go(V_SETTINGS, dt_set_lo[g]); dt_build_model(); dt_render(); { char nm[24]; snprintf(nm, sizeof nm, "lv_settings_g%d", g + 1); shot(nm); }
+      expect("a group's rows are tall (at least 36 px each)", dt_list_rows_h(&M, DT_LIST_ROW_H) >= 36);
+      total += M.n_items;
+      for (int i = 0; i < M.n_items; i++) {
+        if ((strstr(M.items[i].label, "SD") && strcmp(M.items[i].label, "Cal sets on SD")) || !strcmp(M.items[i].label, "Generator chip") || strstr(M.items[i].label, "Back up") || strstr(M.items[i].label, "Restore")) bad++;
+        if (!strcmp(M.items[i].label, "Brightness")) bright = i;
+      }
+      if (g == 2) expect("Settings has one row for the sets, not Back up / Restore", M.n_items == 1 && !strcmp(M.items[0].label, "Cal sets on SD"));
     }
-    snprintf(b, sizeof b, "settings (%d), Brightness among them, none for the SD card or the H4 generator (%d)", M.n_items, bad);
-    expect(b, (M.n_items == 11 || M.n_items == 12) && bright == S_BRIGHT && !bad);
-    expect("Firmware update is listed (the unit's bootloader)", !strcmp(M.items[S_DFU].label, "Firmware update")); }
+    snprintf(b, sizeof b, "settings (%d in four groups), Brightness among them, none for the SD card or the H4 generator (%d)", total, bad);
+    expect(b, (total == 11 || total == 12) && bright == S_BRIGHT && !bad);
+    dt_go(V_SETTINGS, S_DFU); dt_build_model();
+    expect("Firmware update is listed (the unit's bootloader)", !strcmp(M.items[0].label, "Firmware update")); }
+  { dt_go(V_SETTINGS, 0); U.set_g = 0; U.sel = 1; dt_build_model(); expect("a group row opens its group", (dt_select(), U.set_g == 2 && U.sel == S_REF));
+    jog(-1); expect("the jog stays inside the group (wraps to its last row)", U.sel == dt_set_lo[2] - 1);
+    jog(1); expect("...and round again", U.sel == S_REF);
+    keyl("MENU"); expect("MENU in a group goes to the groups, on that group", U.view == V_SETTINGS && !U.set_g && U.sel == 1);
+    keyl("MENU"); expect("MENU on the groups goes to the main menu", U.view == V_MENU);
+    dt_go(V_SETTINGS, 0); U.set_g = 0; dt_build_model(); tap(160, DT_STATUS_H + 38 * 2 + 10);
+    expect("a tap on the third group row opens it", U.set_g == 3 && U.sel == S_SETS); }
   dt_go(V_SETTINGS, S_BRIGHT); dt_build_model();
   { int b0 = brightness_set; jog(1); jog(1); push();
     (void)b0; expect("Brightness is read back from the config", config._brightness >= 5 && config._brightness <= 100); }
@@ -1464,7 +1501,7 @@ static int dt_sim_litevna(void) {
     expect("the old backup is two SLOTn.CAL files", old_n == 2 && sim_sd_find("DIPSTICK/SLOT0.CAL") >= 0 && sim_sd_find("DIPSTICK/SLOT1.CAL") >= 0);
 
     dt_go(V_SETTINGS, S_SETS); dt_build_model();
-    expect("Settings has one row for the sets, not Back up / Restore", !strcmp(M.items[S_SETS].label, "Cal sets on SD") && M.n_items == S_COUNT);
+    expect("Settings has one row for the sets, not Back up / Restore", !strcmp(M.items[0].label, "Cal sets on SD") && M.n_items == 1);
     dt_render(); shot("lv_settings_sets"); expect("Settings fits", !dt_gfx_overflow());
     dt_select();
     expect("it opens the sets screen", U.view == V_SETS && U.set_card);
@@ -1877,7 +1914,7 @@ static int dt_sim_litevna(void) {
       dt_render(); shot("lv_menu_nonav");
       expect("main menu: BACK, OPEN only", !strcmp(M.keys[0], "BACK") && !strcmp(M.keys[1], "OPEN") && !M.keys[2]);
       U.sel = M_SETTINGS; keyl("OPEN"); expect("OPEN still opens the picked row", U.view == V_SETTINGS);
-      dt_build_model(); expect("Settings: MENU, CHANGE", !strcmp(M.keys[1], "CHANGE") && !M.keys[2]);
+      dt_build_model(); expect("Settings: MENU, OPEN on the groups", !strcmp(M.keys[1], "OPEN") && !M.keys[2]);
       keyl("MENU"); expect("MENU goes back", U.view == V_MENU);
       dt_go(V_MENU, 0); U.sel = M_ADV; keyl("OPEN"); dt_build_model();
       expect("Advanced: two keys", U.view == V_ADV && !M.keys[2]);
