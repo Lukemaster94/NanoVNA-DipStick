@@ -821,7 +821,7 @@ static void build_check(const dt_model_t *m) {
 #ifdef DT_LITEVNA
   if (m->exp_msg) dt_text(14, y - 14, &dt_font_small, DT_NOTE_COLOR(m), DT_LEFT, m->exp_msg);
   else if (m->cal_over) dt_text(14, y - 14, &dt_font_small, T->bad, DT_LEFT, "CHECK THE CAL: READINGS ABOVE 1");
-  else if (m->avg_n) { char *p = cat(b2, "AVERAGING "); p = dt_fmt_uint(p, m->avg_n); cat(p, " SWEEPS"); dt_text(14, y - 14, &dt_font_small, T->muted, DT_LEFT, dt_strdup(b2)); }   // HOLD is on: the hint for TO SD, then what it did
+  else if (m->avg_n) { char *p = cat(b2, dt_tr("AVERAGING ")); p = dt_fmt_uint(p, m->avg_n); cat(p, dt_tr(" SWEEPS")); dt_text(14, y - 14, &dt_font_small, T->muted, DT_LEFT, dt_strdup(b2)); }   // HOLD is on: the hint for TO SD, then what it did
 #endif
   // Detail rows
   int rh = DT_CHECK_ROW_H;
@@ -916,7 +916,7 @@ static void build_check(const dt_model_t *m) {
     else if (pct < 0.3f)               { what = "ON TARGET"; b1[0] = 0; }
     else { what = ratio < 1.0f ? "SHORTEN " : "LENGTHEN "; dir = ratio < 1.0f ? -1 : 1;
            char *p = dt_fmt_fixed(b1, pct, 1); cat(p, "%"); }
-    char line[24]; strcpy(line, what); strcat(line, b1);
+    char line[24]; strcpy(line, dt_tr(what)); strcat(line, b1);
     int tx = 18;
     if (dir < 0) { tri_down(26, y + ah / 2, 8, T->accent_text); tx = 40; }
     if (dir > 0) { tri_up(26, y + ah / 2, 8, T->accent_text); tx = 40; }
@@ -2043,9 +2043,9 @@ static void build_fault(const dt_model_t *m) {
       dt_text(DT_W - 14, y + 22, &dt_font_title, lv > -20.0f ? T->warn : T->text, DT_RIGHT, dt_strdup(b2));
       if (m->flt_peaks == 3) {
         if ((m->flt_d1 < 0 ? -m->flt_d1 : m->flt_d1) < m->flt_res * 0.3f) dt_text(18, y + 62, &dt_font_body, T->warn, DT_LEFT, "Open or short right at the port");
-        else { p = cat(b1, "Short cable, roughly "); fault_dist(p, m->flt_d1, m->flt_feet); dt_text(18, y + 62, &dt_font_body, T->warn, DT_LEFT, dt_strdup(b1)); }
+        else { p = cat(b1, dt_tr("Short cable, roughly ")); fault_dist(p, m->flt_d1, m->flt_feet); dt_text(18, y + 62, &dt_font_body, T->warn, DT_LEFT, dt_strdup(b1)); }
       } else {
-        p = cat(b1, "Strongest "); fault_dist(p, m->flt_d1, m->flt_feet); p = b1 + strlen(b1);
+        p = cat(b1, dt_tr("Strongest ")); fault_dist(p, m->flt_d1, m->flt_feet); p = b1 + strlen(b1);
         p = cat(p, "  "); *p++ = MINUS[0]; p = dt_fmt_fixed(p, -m->flt_db1, 0); cat(p, " dB");
         dt_text(18, y + 62, &dt_font_body, T->text, DT_LEFT, dt_strdup(b1));
       }
@@ -2074,7 +2074,7 @@ static void build_fault(const dt_model_t *m) {
   dt_text(DT_CHART_PX, DT_CHART_PY + DT_CHART_PH + 4, &dt_font_small, T->muted, DT_LEFT, "0");
   fault_dist(b, m->flt_dmax, m->flt_feet);
   dt_text(DT_CHART_PX + DT_CHART_PW, DT_CHART_PY + DT_CHART_PH + 4, &dt_font_small, T->muted, DT_RIGHT, dt_strdup(b));
-  p = cat(b1, "can tell apart "); fault_dist(p, m->flt_res, m->flt_feet);
+  p = cat(b1, dt_tr("can tell apart ")); fault_dist(p, m->flt_res, m->flt_feet);
   dt_text(DT_W / 2, DT_CHART_PY + DT_CHART_PH + 4, &dt_font_small, T->muted, DT_CENTER, dt_strdup(b1));
   if (m->note) dt_text(DT_W / 2, DT_KEYS_Y - 16, &dt_font_small, DT_NOTE_COLOR(m), DT_CENTER, m->note);
   soft_keys(m);

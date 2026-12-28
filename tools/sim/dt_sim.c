@@ -3,6 +3,11 @@
 // against stand-ins for the NanoVNA hardware: a simulated antenna, calibration
 // parts on PORT 1, jog switch, touch screen and LCD. A script then walks every
 // path, checks where each action lands, and saves each screen.
+#ifdef DT_LITEVNA
+#define SIMV_MULTI V_GROUPS     // the Multi-band Scan screen is gone on the LiteVNA (Scan Bands, V_FIT, is its list)
+#else
+#define SIMV_MULTI V_MULTI
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -760,7 +765,7 @@ static int list_row_h(void) {    // as build_list() lays a settings-style list o
 
 // Every help page: all of its text on the page, no paragraph cut for length
 static void help_pages(void) {
-  static const int hv[] = {V_MENU, V_CHECK, V_MULTI, V_COAXT, V_TUNE, V_CABLE, V_CHART, V_SAVED, V_SETTINGS, V_ADV
+  static const int hv[] = {V_MENU, V_CHECK, SIMV_MULTI, V_COAXT, V_TUNE, V_CABLE, V_CHART, V_SAVED, V_SETTINGS, V_ADV
 #ifdef DT_LITEVNA
     , V_PART
 #endif
@@ -846,7 +851,7 @@ static int dt_sim_v2(void) {
   dt_go(V_SETTINGS, 0); dt_build_model(); shot("v2_settings");
   int h4_only = 0;
   for (int i = 0; i < M.n_items; i++)
-    if ((strstr(M.items[i].label, "SD") && strcmp(M.items[i].label, "Cal sets on SD")) || !strcmp(M.items[i].label, "Brightness") || !strcmp(M.items[i].label, "Generator chip")) h4_only++;
+    if ((strstr(M.items[i].label, "SD") && strcmp(M.items[i].label, "Saved calibrations")) || !strcmp(M.items[i].label, "Brightness") || !strcmp(M.items[i].label, "Generator chip")) h4_only++;
   expect("eight settings (ITU region added), none for H4-only hardware", M.n_items == 8 && h4_only == 0);
 #ifdef DT_V2_28
   expect("2.8\": the default rotation is upright: Normal", !(DT_CFG_FLAGS & DT_FLAG_ROT_ALT) && !strcmp(M.items[S_SCREEN].value, "Normal"));
@@ -907,7 +912,11 @@ static int dt_sim_litevna(void) {
   dt_go(V_CAL_SETUP, 0); dt_build_model(); shot("lv_cal_setup");
   expect("five ranges, the fifth 3 to 6.3 GHz", M.n_items >= 5 && DT_CAL_PRESETS >= 5 && !strcmp(M.items[3].label, "1 to 3 GHz") && !strcmp(M.items[4].label, "3 to 6.3 GHz"));
   dt_select_band(29); dt_band = 29; dt_go(V_CAL_SETUP, 0); dt_build_model();
+  #ifdef DT_LITEVNA
+  expect("with a band chosen, This band only is the sixth row, Saved calibrations the last", M.n_items >= 7 && !strcmp(M.items[M.n_items - 2].label, "This band only") && !strcmp(M.items[M.n_items - 1].label, "Saved calibrations"));
+#else
   expect("with a band chosen, This band only is the sixth row", M.n_items >= 6 && !strcmp(M.items[M.n_items - 1].label, "This band only"));
+#endif
   dt_band = -1; dt_go(V_MENU, M_CAL);
   lv_cal(4);
   expect_view(V_CAL_DONE, -1);
@@ -1374,21 +1383,39 @@ static int dt_sim_litevna(void) {
   printf("L5m. Language: Settings > Language switches the texts to German and back, kept in the settings byte\n");
   { extern int dt_lang_table_ok(void);
     expect("the German table is sorted and in range", dt_lang_table_ok());
-    DT_CFG_FLAGS &= (uint8_t)~DT_FLAG_LANG; dt_lang = 0;
+    config._reserved[3] = 0xFF; dt_lang = 0; { uint8_t z0 = DT_CFG_FLAGS & DT_FLAG_Z75;
     dt_go(V_SETTINGS, S_LANG); dt_build_model();
     expect("Settings group 1 holds the Language row, English first", U.set_g == 1 && !strcmp(M.items[S_LANG].label, "Language") && !strcmp(M.items[S_LANG].value, "English"));
     expect("English: texts unchanged", !strcmp(dt_tr("SETTINGS"), "SETTINGS") && !strcmp(dt_tr_key("OPEN"), "OPEN"));
     U.sel = S_LANG; dt_select(); dt_build_model();
-    expect("CHANGE on Language: German on, flag set", dt_lang == 1 && (DT_CFG_FLAGS & DT_FLAG_LANG) && !strcmp(M.items[S_LANG].value, "Deutsch"));
+    expect("CHANGE on Language: German on, kept in the Averaging byte, the 75 ohm flag untouched", dt_lang == 1 && DT_LANG_ON && (DT_CFG_FLAGS & DT_FLAG_Z75) == z0 && !strcmp(M.items[S_LANG].value, "Deutsch"));
     expect("German: a title, a key, an umlaut key", !strcmp(dt_tr("SETTINGS"), "EINSTELLUNGEN") && !strcmp(dt_tr("BACK"), "ZUR\225" "CK") && !strcmp(dt_tr("MENU"), "MEN\225"));
-    expect("OPEN: the key opens (OEFFNEN), the calibration step stays OFFEN", !strcmp(dt_tr_key("OPEN"), "\224" "FFNEN") && !strcmp(dt_tr("OPEN"), "OFFEN") && !strcmp(dt_tr_key("LOAD"), "LADEN") && !strcmp(dt_tr("LOAD"), "LAST"));
+    expect("OPEN / LOAD: the keys are OEFFNEN / LADEN, the calibration parts stay OPEN, SHORT, LOAD", !strcmp(dt_tr_key("OPEN"), "\224" "FFNEN") && !strcmp(dt_tr("OPEN"), "OPEN") && !strcmp(dt_tr_key("LOAD"), "LADEN") && !strcmp(dt_tr("LOAD"), "LOAD") && !strcmp(dt_tr("SHORT"), "SHORT"));
     { const char *u = "No such text in the table"; expect("an unknown text stays as it is", dt_tr(u) == u); }
     dt_render(); expect("Settings fit in German", !dt_gfx_overflow()); shot("lv_settings_de");
     expect("an umlaut is as wide as its plain letter", dt_text_width(&dt_font_body, "\220") == dt_text_width_raw(&dt_font_body, "a"));
     dt_lang = 0; dt_apply_rotation();
     expect("a restart (flag in the settings byte) comes up German", dt_lang == 1);
     U.sel = S_LANG; dt_select(); dt_build_model();
-    expect("CHANGE again: English, flag clear", dt_lang == 0 && !(DT_CFG_FLAGS & DT_FLAG_LANG) && !strcmp(dt_tr("SETTINGS"), "SETTINGS"));
+    expect("CHANGE again: English, bit clear, 75 ohm flag untouched", dt_lang == 0 && !DT_LANG_ON && (DT_CFG_FLAGS & DT_FLAG_Z75) == z0 && !strcmp(dt_tr("SETTINGS"), "SETTINGS"));
+    dt_go(V_MENU, 0); }
+    { uint8_t f0 = DT_CFG_FLAGS; int l0 = DT_LANG_ON;
+      dt_go(V_SETTINGS, S_REF); U.sel = S_REF; dt_select(); dt_select();
+      expect("Reference 50 / 75 ohm does not change the language", DT_LANG_ON == l0 && DT_CFG_FLAGS == f0 && dt_lang == l0);
+      dt_select(); dt_build_model(); expect("...and the reference row reads 75 ohm after one step", !!(DT_CFG_FLAGS & DT_FLAG_Z75) != !!(f0 & DT_FLAG_Z75) && M.z75 == !!(DT_CFG_FLAGS & DT_FLAG_Z75));
+      dt_select(); }
+    { dt_go(V_SETTINGS, S_AVG); U.sel = S_AVG; dt_select(); expect("Averaging steps keep the language bit", 1); DT_LANG_TOGGLE(); dt_select(); expect("...and the language survives an averaging step", DT_LANG_ON); DT_LANG_TOGGLE(); }
+  }
+  printf("L5n. Calibrate has a row Saved calibrations, with the way back\n");
+  { dt_select_band(-1); dt_go(V_CAL_SETUP, 0); dt_build_model(); int sr = M.n_items - 1;
+    expect("Calibrate: the last row is Saved calibrations", sr >= DT_CAL_PRESETS && !strcmp(M.items[sr].label, "Saved calibrations"));
+    U.sel = (uint8_t)sr; dt_build_model(); { int o = 0, st = 0; for (int i = 0; i < 5; i++) if (M.keys[i]) { o += !strcmp(M.keys[i], "OPEN"); st += !strcmp(M.keys[i], "START") || !strcmp(M.keys[i], "CLEAR"); } expect("...its key reads OPEN (no START, no CLEAR)", o == 1 && !st); }
+    dt_render(); expect("...and it fits", !dt_gfx_overflow()); shot("lv_cal_saved_row");
+    dt_select(); expect("...opens the saved calibrations (title SAVED CALIBRATIONS)", U.view == V_SETS && U.sets_cal == 1);
+    dt_build_model(); expect("...title", !strcmp(M.title, "SAVED CALIBRATIONS"));
+    dt_back(); expect("BACK returns to Calibrate on that row", U.view == V_CAL_SETUP && U.sel == sr && !U.sets_cal);
+    dt_go(V_SETTINGS, S_SETS); dt_select(); expect("from Settings: opens the same list", U.view == V_SETS && !U.sets_cal);
+    dt_back(); expect("...and BACK returns to Settings", U.view == V_SETTINGS);
     dt_go(V_MENU, 0); }
   printf("L5k. Saved Results lives in Settings, not in the main menu\n");
   { dt_go(V_MENU, 0); dt_build_model();
@@ -1596,10 +1623,10 @@ static int dt_sim_litevna(void) {
       expect("a group's rows are tall (at least 36 px each)", dt_list_rows_h(&M, DT_LIST_ROW_H) >= 36);
       total += M.n_items;
       for (int i = 0; i < M.n_items; i++) {
-        if ((strstr(M.items[i].label, "SD") && strcmp(M.items[i].label, "Cal sets on SD")) || !strcmp(M.items[i].label, "Generator chip") || strstr(M.items[i].label, "Back up") || strstr(M.items[i].label, "Restore")) bad++;
+        if ((strstr(M.items[i].label, "SD") && strcmp(M.items[i].label, "Saved calibrations")) || !strcmp(M.items[i].label, "Generator chip") || strstr(M.items[i].label, "Back up") || strstr(M.items[i].label, "Restore")) bad++;
         if (!strcmp(M.items[i].label, "Brightness")) bright = i;
       }
-      if (g == 2) expect("Settings has one row for the sets, not Back up / Restore", M.n_items == 1 && !strcmp(M.items[0].label, "Cal sets on SD"));
+      if (g == 2) expect("Settings has one row for the sets, not Back up / Restore", M.n_items == 1 && !strcmp(M.items[0].label, "Saved calibrations"));
     }
     snprintf(b, sizeof b, "settings (%d in four groups), Brightness among them, none for the SD card or the H4 generator (%d)", total, bad);
     expect(b, (total == 12 || total == 13) && bright == S_BRIGHT && !bad);
@@ -1633,7 +1660,7 @@ static int dt_sim_litevna(void) {
     expect("the old backup is two SLOTn.CAL files", old_n == 2 && sim_sd_find("DIPSTICK/SLOT0.CAL") >= 0 && sim_sd_find("DIPSTICK/SLOT1.CAL") >= 0);
 
     dt_go(V_SETTINGS, S_SETS); dt_build_model();
-    expect("Settings has one row for the sets, not Back up / Restore", !strcmp(M.items[0].label, "Cal sets on SD") && M.n_items == 1);
+    expect("Settings has one row for the sets, not Back up / Restore", !strcmp(M.items[0].label, "Saved calibrations") && M.n_items == 1);
     dt_render(); shot("lv_settings_sets"); expect("Settings fits", !dt_gfx_overflow());
     dt_select();
     expect("it opens the sets screen", U.view == V_SETS && U.set_card);
@@ -2161,7 +2188,7 @@ static int dt_sim_litevna(void) {
         dt_s21_open(V_FILTER); U.conn = 0; loop_once(); dt_render();
       }
       lc_ctx = "lists";
-      { int vs[] = {V_MENU, V_ADV, V_GROUPS, V_BANDS, V_CAL_SETUP, V_SETTINGS, V_NAME, V_CUSTOM, V_MULTI, V_CHOKE, V_SAVED, V_CABLE, V_COAXT, V_TUNE, V_PART, V_SETS, V_CAL_STEP, V_CAL_DONE, V_ABOUT};
+      { int vs[] = {V_MENU, V_ADV, V_GROUPS, V_BANDS, V_CAL_SETUP, V_SETTINGS, V_NAME, V_CUSTOM, SIMV_MULTI, V_CHOKE, V_SAVED, V_CABLE, V_COAXT, V_TUNE, V_PART, V_SETS, V_CAL_STEP, V_CAL_DONE, V_ABOUT};
         for (unsigned v = 0; v < sizeof vs / sizeof vs[0]; v++)
           for (int sel = 0; sel < 14; sel++) { dt_open_band(3); loop_once(); dt_go(vs[v], sel); U.conn = 0; dt_render(); } }
       lc_ctx = "help pages";
@@ -2399,7 +2426,7 @@ static int dt_sim_fv2(void) {
   dt_go(V_SETTINGS, 0); dt_build_model();
   { int other = 0;
     for (int i = 0; i < M.n_items; i++)
-      if ((strstr(M.items[i].label, "SD") && strcmp(M.items[i].label, "Cal sets on SD")) || !strcmp(M.items[i].label, "Brightness") || !strcmp(M.items[i].label, "Generator chip") ||
+      if ((strstr(M.items[i].label, "SD") && strcmp(M.items[i].label, "Saved calibrations")) || !strcmp(M.items[i].label, "Brightness") || !strcmp(M.items[i].label, "Generator chip") ||
           !strcmp(M.items[i].label, "Screen") || !strcmp(M.items[i].label, "Firmware update")) other++;
     expect("six settings, none for hardware the F V2 lacks", M.n_items == 6 && other == 0); }
   expect("touch calibration is the F V2's own", !strcmp(M.items[S_TOUCH].value, "3 crosses"));
@@ -3421,7 +3448,7 @@ int main(int argc, char **argv) {
 
   printf("13. Long-press back from every screen\n");
   dt_band = 5;                                     // a band is in use
-  int views[] = {V_CHECK, V_MULTI, V_GROUPS, V_BANDS, V_CAL_SETUP, V_CAL_STEP, V_CAL_DONE, V_SETTINGS, V_ABOUT, V_SAVED, V_TUNE, V_CHART, V_COAXT, V_ADV};
+  int views[] = {V_CHECK, SIMV_MULTI, V_GROUPS, V_BANDS, V_CAL_SETUP, V_CAL_STEP, V_CAL_DONE, V_SETTINGS, V_ABOUT, V_SAVED, V_TUNE, V_CHART, V_COAXT, V_ADV};
   int expect_after[] = {V_MENU, V_MENU, V_CHECK, V_GROUPS, V_MENU, V_CAL_SETUP, V_MENU, V_MENU, V_SETTINGS, V_MENU, V_MENU, V_ADV, V_ADV, V_MENU};
   _Static_assert(sizeof expect_after == sizeof views, "one expected result for each screen");
   for (unsigned i = 0; i < sizeof views / sizeof views[0]; i++) {

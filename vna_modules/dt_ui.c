@@ -37,7 +37,16 @@ void lcd_set_flip(bool flip);
 #define DT_FLAG_VF_CUSTOM 0x40     // Cable Check uses a typed velocity factor, not a coax in the list
 #define DT_FLAG_VF_B4    0x80      // custom VF hundredths, bit 4
 #ifdef DT_LITEVNA
-#define DT_FLAG_LANG     0x10      // German texts (LiteVNA only)
+// German texts (LiteVNA only): bit 2 of _reserved[3], the byte the Averaging setting keeps (0xA0 | code; code uses bits 0-1).
+// NOT a bit of DT_CFG_FLAGS: all eight of those are taken (0x10 is the 75 ohm reference). Only valid while the high nibble is 0xA.
+#define DT_LANG_ON       ((config._reserved[3] & 0xF4) == 0xA4)
+#define DT_LANG_TOGGLE() (config._reserved[3] = (uint8_t)(((config._reserved[3] & 0xF0) == 0xA0 ? config._reserved[3] ^ 4 : 0xA4)))
+#define DT_AVG_KEEP()    ((config._reserved[3] & 0xF0) == 0xA0 ? config._reserved[3] & 4 : 0)
+#endif
+#ifdef DT_FLAG_Z75       // every settings bit must have one meaning only (the language once sat on 0x10 = the 75 ohm reference)
+_Static_assert((DT_FLAG_ROT_ALT | DT_FLAG_JOG_REV | DT_FLAG_ITU0 | DT_FLAG_IMPORTED | DT_FLAG_METRES | DT_FLAG_VF_CUSTOM | DT_FLAG_VF_B4 | DT_FLAG_Z75)
+               == DT_FLAG_ROT_ALT + DT_FLAG_JOG_REV + DT_FLAG_ITU0 + DT_FLAG_IMPORTED + DT_FLAG_METRES + DT_FLAG_VF_CUSTOM + DT_FLAG_VF_B4 + DT_FLAG_Z75,
+               "two settings share a flag bit");
 #endif
 // Custom velocity factor is 0.00-0.99 (two digits). The config has no spare byte, so the
 // hundredths are split across bits that the other settings do not use:
@@ -386,6 +395,7 @@ static struct {
   uint8_t tune_step, tune_have;
 #ifdef DT_LITEVNA
   uint8_t fit_grp;                     // Scan Bands: 0 all bands and the services, else the band group (dt_groups index + 1)
+  uint8_t sets_cal;                    // Saved calibrations was opened from Calibrate (1): BACK returns there, not to Settings
   uint8_t cal_ret;                     // a screen with no calibration sent us to Calibrate: this view (bit 7: Cable Check for the port extension) is where it leads back when done
 #endif
   int8_t tune_cal;                     // calibration slot covering tune_f, -1 none
@@ -454,6 +464,9 @@ static char dt_cal_name[12];
 static char dt_multi_txt[DT_MULTI_MAX][28];     // Filter Check's "ADS-B 1090  1090.00 MHz" needs 24
 #ifdef DT_CAL_EVERYTHING
 static int dt_cal_row_slot(int i);
+#endif
+#if defined(DT_LITEVNA) && defined(DT_CAL_SETS)
+#define DT_CAL_SAVED_ROW (dt_band >= 0 ? DT_CAL_PRESETS + 1 : DT_CAL_PRESETS)   // the last row of Calibrate: Saved calibrations
 #endif
 #ifdef DT_S21
 static int dt_s21_cal(int thru);
@@ -708,7 +721,7 @@ static void dt_set_keys(const char *a, const char *b, const char *c, const char 
 
 static void dt_apply_rotation(void) {
 #ifdef DT_LITEVNA
-  dt_lang = (DT_CFG_FLAGS & DT_FLAG_LANG) ? 1 : 0;       // the language rides along: same places as the rotation (start, restore)
+  dt_lang = DT_LANG_ON ? 1 : 0;       // the language rides along: same places as the rotation (start, restore)
 #endif
   lcd_set_rotation((DT_CFG_FLAGS & DT_FLAG_ROT_ALT) ? DT_ROT_PORTRAIT_ALT : DT_ROT_PORTRAIT);
 }
@@ -1230,7 +1243,7 @@ static const char *const dt_menu_notes[] = {
   "The Smith and R + jX charts and Coax Test, for when you want more than SWR.",
 #endif
 #ifdef DT_LITEVNA
-  "Theme, brightness, touch calibration, reference, country, cal sets and your Saved Results.",
+  "Theme, brightness, touch calibration, reference, country, Saved calibrations and your Saved Results.",
 #else
   "Theme, brightness, screen orientation, jog direction, touch calibration and SD backup.",
 #endif
@@ -1316,6 +1329,7 @@ static const char *dt_help_text(uint8_t view) {
 #else
                           "#KEYS\nThe arrows step bands, BAND opens the list, SAVE keeps the result to compare later.";
 #endif
+#ifndef DT_LITEVNA                                  // the Scan Bands list (V_FIT) has taken over: no Multi-band Scan screen any more
   case V_MULTI:    return "#MULTI-BAND SCAN\nSweeps every band of a group, one at a time, and shows the best SWR and its frequency in each. Good for fan dipoles, EFHWs and verticals.\n"
 #ifdef DT_SCAN_GROUPS
                           "GROUP lists the groups of bands to scan. Select a band to open it in Antenna Check.";
@@ -1323,6 +1337,7 @@ static const char *dt_help_text(uint8_t view) {
                           "GROUP picks HF, VHF/UHF, LoRa or other services. Select a band to open it in Antenna Check.";
 #endif
 
+#endif
   case V_COAXT:    return "#" DT_NM_COAX_UP "\nMeasures a cable's impedance (Z0) and, if you know its real length, its velocity factor (VF). Handy for unmarked coax and home-made lines.\n"
                           "Measure with the far end open, then shorted: Z0 = square root of (Z open x Z short), so it needs no length or VF. Needs the HF calibration (and VHF/UHF for short cables).\n"
                           "USE VF saves the measured VF as " DT_NM_CABLE_POSS " custom VF.";
@@ -1801,7 +1816,7 @@ static void dt_build_model(void) {
     M.items[M_CABLE].value = dt_vf_on() ? "Custom" : dt_coax[DT_COAX_IDX].name;
 #ifndef DT_LITEVNA
     { static char cnt[10]; int n = dt_saved_count();
-      if (n) { char *p = dt_fmt_uint(cnt, n); strcpy(p, " saved"); M.items[M_SAVED].value = cnt; }
+      if (n) { char *p = dt_fmt_uint(cnt, n); strcpy(p, dt_tr(" saved")); M.items[M_SAVED].value = cnt; }
       else M.items[M_SAVED].value = "none"; }
 #endif
     M.items[M_SWR].value = dt_band >= 0 ? dt_bands[dt_band].name : NULL;
@@ -1944,6 +1959,7 @@ static void dt_build_model(void) {
     }
     break;
   }
+#ifndef DT_LITEVNA
   case V_MULTI: {
     int first = dt_groups[U.multi_group].first;
     M.screen = DT_SCR_LIST; M.title = "MULTI-BAND SCAN";
@@ -1992,6 +2008,7 @@ static void dt_build_model(void) {
     dt_set_keys("MENU", "GROUP", "SCAN", "OPEN");
     break;
   }
+#endif
 #ifdef DT_BAND_RC_FIRST
   case V_CHAN:
     M.screen = DT_SCR_CHANNELS; M.title = "FPV CHANNELS";
@@ -2050,7 +2067,7 @@ static void dt_build_model(void) {
 #ifdef DT_LITEVNA
     if (dt_pf_nfav()) {                            // the Favourites first: nothing changes for anyone who has none
       static char fav[14];
-      char *t = dt_fmt_uint(fav, (uint32_t)dt_pf_nfav()); strcpy(t, dt_pf_nfav() == 1 ? " band" : " bands");
+      char *t = dt_fmt_uint(fav, (uint32_t)dt_pf_nfav()); strcpy(t, dt_pf_nfav() == 1 ? dt_tr(" band") : dt_tr(" bands"));
       for (int i = M.n_items; i > 0; i--) M.items[i] = M.items[i - 1];       // the Favourites first: the quickest way to your own bands
       M.items[0].label = "Favourites"; M.items[0].value = fav; M.items[0].value_good = M.items[0].value_warn = 0; M.items[0].stars = 0; M.n_items++;
     }
@@ -2158,8 +2175,14 @@ static void dt_build_model(void) {
       M.note = dt_cal_warn;
     }
     dt_set_keys("MENU", "UP", "DOWN", "START");
+#if defined(DT_LITEVNA) && defined(DT_CAL_SETS)
+    { int sr = DT_CAL_SAVED_ROW;
+      M.items[sr].label = "Saved calibrations"; M.items[sr].value = "SD card"; M.n_items = (uint8_t)(sr + 1);
+      if (U.sel == sr) { M.note = "Calibrations you saved on the SD card: load one, or save the ones in the unit. BACK returns here."; dt_set_keys("MENU", "UP", "DOWN", "OPEN"); }
+    }
+#endif
 #ifdef DT_CAL_EVERYTHING
-    if (!U.cal_armed && dt_cal_row_slot(U.sel) >= 0) {   // a calibration to remove: CLEAR, twice
+    if (!U.cal_armed && U.sel < DT_CAL_PRESETS + (dt_band >= 0) && dt_cal_row_slot(U.sel) >= 0) {   // a calibration to remove: CLEAR, twice
       M.keys[3] = "CLEAR"; M.keys[4] = "START";
       if (U.clr_armed) {
         M.items[U.sel].value = "press again"; M.items[U.sel].value_warn = 1; M.items[U.sel].value_good = 0;
@@ -2250,11 +2273,11 @@ static void dt_build_model(void) {
       M.screen = DT_SCR_LIST; M.title = "SETTINGS";
       for (int g = 0; g < 4; g++) {
         M.items[g].label = gn[g];
-        char *t = dt_fmt_uint(cnt[g], (uint32_t)(dt_set_lo[g + 1] - dt_set_lo[g])); strcpy(t, dt_set_lo[g + 1] - dt_set_lo[g] == 1 ? " setting" : " settings");
+        char *t = dt_fmt_uint(cnt[g], (uint32_t)(dt_set_lo[g + 1] - dt_set_lo[g])); strcpy(t, dt_set_lo[g + 1] - dt_set_lo[g] == 1 ? dt_tr(" setting") : dt_tr(" settings"));
         M.items[g].value = cnt[g];
       }
       M.items[4].label = "Saved Results";
-      { int n = dt_saved_count(); if (n) { char *t = dt_fmt_uint(cnt[4], (uint32_t)n); strcpy(t, " saved"); M.items[4].value = cnt[4]; } else M.items[4].value = "none"; }
+      { int n = dt_saved_count(); if (n) { char *t = dt_fmt_uint(cnt[4], (uint32_t)n); strcpy(t, dt_tr(" saved")); M.items[4].value = cnt[4]; } else M.items[4].value = "none"; }
       M.n_items = 5;
       M.note = U.sel < 4 ? gi[U.sel] : U.sel == 4 ? "Results you saved in Antenna Check, with a name if you like. Lay one over a live sweep to see what changed." : gi[0]; M.note_tight = 1;
       dt_set_keys("MENU", "UP", "DOWN", "OPEN");
@@ -2278,15 +2301,15 @@ static void dt_build_model(void) {
 #endif
     M.items[S_JOG].label = "Jog direction";         M.items[S_JOG].value = (DT_CFG_FLAGS & DT_FLAG_JOG_REV) ? "Reversed" : "Normal";
 #ifdef DT_LITEVNA
-    M.items[S_LANG].label = "Language";             M.items[S_LANG].value = (DT_CFG_FLAGS & DT_FLAG_LANG) ? "Deutsch" : "English";
+    M.items[S_LANG].label = "Language";             M.items[S_LANG].value = DT_LANG_ON ? "Deutsch" : "English";
 #endif
-#ifdef DT_FV2
+#if defined(DT_FV2) || defined(DT_LITEVNA)      // three crosses, the screen stays upright (the H4 turns to landscape for it)
     M.items[S_TOUCH].label = "Touch calibration";   M.items[S_TOUCH].value = "3 crosses";
 #else
     M.items[S_TOUCH].label = "Touch calibration";   M.items[S_TOUCH].value = "landscape";
 #endif
 #ifdef DT_CAL_SETS
-    M.items[S_SETS].label = "Cal sets on SD";       M.items[S_SETS].value = "save, load";
+    M.items[S_SETS].label = "Saved calibrations";       M.items[S_SETS].value = "save, load";
     { static const char *const avn[4] = {"off", "2 sweeps", "4 sweeps", "8 sweeps"};
       M.items[S_AVG].label = "Averaging";             M.items[S_AVG].value = avn[DT_AVG_N == 8 ? 3 : DT_AVG_N == 4 ? 2 : DT_AVG_N == 2 ? 1 : 0]; }
 #else
@@ -2358,7 +2381,7 @@ static void dt_build_model(void) {
   case V_SETS: {
     static const char *const names[6] = {"DIRECT", "KIT CABLES", "CABLE A", "CABLE B", "Old backup", "EVERYTHING"};
     static char old[16];
-    M.screen = DT_SCR_LIST; M.title = "CAL SETS";
+    M.screen = DT_SCR_LIST; M.title = "SAVED CALIBRATIONS";
     for (int i = 0; i < 6; i++) {
       uint8_t st = U.set_state[i];
       M.items[i].label = names[i];
@@ -2366,7 +2389,7 @@ static void dt_build_model(void) {
       if (!U.set_card)  { M.items[i].value = "no card"; M.items[i].value_warn = 9; }
       else if (i < 4)   { M.items[i].value = st == 2 ? "in the unit" : st ? "saved" : "empty"; M.items[i].value_good = st == 2; }
       else if (i == 5)  M.items[i].value = st ? "backup file" : "none";
-      else              { if (st) { char *p = dt_fmt_uint(old, st); strcpy(p, " slots"); M.items[i].value = old; }
+      else              { if (st) { char *p = dt_fmt_uint(old, st); strcpy(p, dt_tr(" slots")); M.items[i].value = old; }
                           else M.items[i].value = "none"; }
     }
     if (U.set_msg && U.sel < 6) { M.items[U.sel].value = U.set_msg; M.items[U.sel].value_warn = (!strcmp(U.set_msg, "no card") || !strcmp(U.set_msg, "no cal in unit") || !strcmp(U.set_msg, "no good cal") || !strcmp(U.set_msg, "write failed") || !strcmp(U.set_msg, "file not good")) ? 9 : 0; }
@@ -2797,9 +2820,9 @@ static void dt_build_model(void) {
     M.n_items = U.res_n;
     if (!U.res_n && !U.multi_busy) { M.items[0].label = U.res_nocal ? "No calibration" : "None found"; M.items[0].value = U.res_nocal ? "CALIBRATE" : NULL; M.items[0].value_warn = U.res_nocal ? 1 : 0; M.n_items = 1; }
     if (!U.res_n && U.multi_busy) { M.items[0].label = "Scanning..."; M.items[0].value = NULL; M.n_items = 1; }
-    if (U.multi_busy) { strcpy(rn, "Scanning "); strcat(rn, dt_bands[U.res_cur].name);
+    if (U.multi_busy) { strcpy(rn, dt_tr("Scanning ")); strcat(rn, dt_bands[U.res_cur].name);
 #ifdef DT_SCAN_BEGIN
-      strcat(rn, ". Touch or press to stop.");
+      strcat(rn, dt_tr(". Touch or press to stop."));
 #else
       strcat(rn, "...");
 #endif
@@ -2819,7 +2842,7 @@ static void dt_build_model(void) {
       M.items[i].label = U.fit_b[i] & 0x80 ? dt_svcg_at(0, U.fit_b[i] & 0x7F)->name : dt_bands[U.fit_b[i]].name;
       if (sw < 0) { M.items[i].value = "NO CAL"; M.items[i].value_warn = 1; continue; }   // no calibration reaches this service
       const char *w = dt_swr_word(sw);
-      strcpy(t, w); t += strlen(t); *t++ = ' ';
+      strcpy(t, dt_tr(w)); t += strlen(t); *t++ = ' ';
       t = dt_fmt_fixed(t, sw < 9.99f ? sw : 9.99f, 2);
       if (!(U.fit_b[i] & 0x80)) { *t++ = ' '; *t++ = '\x80'; *t++ = ' '; dt_fmt_fx(t, U.multi_f[i], 0, 4); }
       else *t = 0;
@@ -2830,7 +2853,7 @@ static void dt_build_model(void) {
     M.n_items = U.fit_n;
     if (U.fit_nocal && U.fit_n < DT_LIST_MAX) {
       static char nc[20];
-      char *t = dt_fmt_uint(nc, U.fit_nocal); strcpy(t, U.fit_nocal == 1 ? " band not rated" : " bands not rated");
+      char *t = dt_fmt_uint(nc, U.fit_nocal); strcpy(t, U.fit_nocal == 1 ? dt_tr(" band not rated") : dt_tr(" bands not rated"));
       M.items[M.n_items].label = nc; M.items[M.n_items].value = "CALIBRATE"; M.items[M.n_items].value_warn = 1; M.n_items++;
     }
     M.note = U.multi_busy ? DT_SCANNING_NOTE : U.fit_n ? "A good SWR means matched, not that it radiates well. GROUP: HF, VHF/UHF, LoRa or other." : "No calibrated band yet: calibrate first.";
@@ -2848,7 +2871,7 @@ static void dt_build_model(void) {
       for (int i = 0; i < n; i++) {
         int g = dt_svcgrp_at(i);
         M.items[i].label = dt_svc_grp[g];
-        char *t = dt_fmt_uint(fr[i], (uint32_t)dt_svcg_n(g)); strcpy(t, " listed"); M.items[i].value = fr[i];
+        char *t = dt_fmt_uint(fr[i], (uint32_t)dt_svcg_n(g)); strcpy(t, dt_tr(" listed")); M.items[i].value = fr[i];
       }
       M.note = "Pick a group. Your country: change it in Settings > Country / region. Only what was checked at a source is listed.";
     } else {
@@ -4496,7 +4519,11 @@ static int dt_list_len(void) {
 #else
     case V_BANDS:     return dt_groups[U.group].count;
 #endif
+#if defined(DT_LITEVNA) && defined(DT_CAL_SETS)
+    case V_CAL_SETUP: return DT_CAL_SAVED_ROW + 1;    // the ranges, This band only, and the way to the saved calibrations
+#else
     case V_CAL_SETUP: return dt_band >= 0 ? DT_CAL_PRESETS + 1 : DT_CAL_PRESETS;
+#endif
 #ifdef DT_LITEVNA
     case V_SETTINGS:  return dt_set_len();
 #else
@@ -4702,7 +4729,7 @@ static void dt_back(void) {
     case V_SETTINGS:  dt_go(V_MENU, M_SETTINGS); break;
 #endif
 #ifdef DT_CAL_SETS
-    case V_SETS:      dt_go(V_SETTINGS, S_SETS); break;
+    case V_SETS:      if (U.sets_cal) { U.sets_cal = 0; dt_go(V_CAL_SETUP, DT_CAL_SAVED_ROW); } else dt_go(V_SETTINGS, S_SETS); break;
 #endif
     case V_ABOUT:     dt_go(V_SETTINGS, S_ABOUT); break;
 #ifdef DT_LITEVNA
@@ -5087,10 +5114,10 @@ static int dt_export_sd(int what) {                        // what 0: S11 (.S1P 
 static void dt_export_result(int n, int what) {            // the line under the curve: the file name, or what is wrong
   static char t[40];
   if (n == 1) {
-    char *p = dt_exp_str(t, "Saved EXP");
+    char *p = dt_exp_str(t, dt_tr("Saved EXP"));
     *p++ = (char)('0' + (dt_exp_n / 1000) % 10); *p++ = (char)('0' + (dt_exp_n / 100) % 10);
     *p++ = (char)('0' + (dt_exp_n / 10) % 10);   *p++ = (char)('0' + dt_exp_n % 10);
-    p = dt_exp_str(p, what ? "L.CSV to SD" : ".S1P + .CSV to SD");
+    p = dt_exp_str(p, what ? dt_tr("L.CSV to SD") : dt_tr(".S1P + .CSV to SD"));
     *p = 0;
     U.exp_msg = t;
   } else U.exp_msg = n == 0 ? "Nothing to save yet" : n == -1 ? "No SD card in the slot" : n == -3 ? "Sweep not finished, try again" : "The card did not take it";
@@ -5334,6 +5361,7 @@ static void dt_bk_key(int k) {
 
 static void dt_sets_open(void) {
   dt_sets_scan();
+  U.sets_cal = 0;
   U.set_arm = 0; U.set_msg = NULL;
   dt_go(V_SETS, 0);
 }
@@ -5353,7 +5381,7 @@ static void dt_sets_key(int k) {
     int n = dt_sets_save(s);
     if (n < 0) U.set_msg = "no card";
     else if (!n) U.set_msg = "no cal in unit";
-    else { char *p = dt_fmt_uint(msg, n); strcpy(p, " saved"); U.set_msg = msg; }
+    else { char *p = dt_fmt_uint(msg, n); strcpy(p, dt_tr(" saved")); U.set_msg = msg; }
   } else {
     if (!U.set_state[s]) { U.set_arm = 0; U.set_msg = s == 4 ? "none" : "empty"; return; }
     if (U.set_arm != 2) { U.set_arm = 2; U.set_msg = NULL; return; }
@@ -5361,7 +5389,7 @@ static void dt_sets_key(int k) {
     int n = s == 4 ? dt_sd_restore(0) : dt_sets_load(s);
     if (n < 0) U.set_msg = "no card";
     else if (!n) U.set_msg = "no good cal";
-    else { char *p = dt_fmt_uint(msg, n); strcpy(p, " loaded"); U.set_msg = msg; }
+    else { char *p = dt_fmt_uint(msg, n); strcpy(p, dt_tr(" loaded")); U.set_msg = msg; }
   }
   dt_sets_scan();
 }
@@ -5791,9 +5819,11 @@ static void dt_select(void) {
     dt_s21_open(V_CHART);
     break;
 #endif
+#ifndef DT_LITEVNA
   case V_MULTI:
     if (U.sel < U.multi_n) dt_open_band(dt_groups[U.multi_group].first + U.sel);
     break;
+#endif
 #ifdef DT_CUSTOM_RANGE
   case V_CUSTOM:
     if (U.sel < 2) dt_kp_open_custom(U.sel);
@@ -5801,7 +5831,7 @@ static void dt_select(void) {
     break;
 #endif
   case V_GROUPS: {
-#ifdef DT_SCAN_GROUPS
+#if defined(DT_SCAN_GROUPS) && !defined(DT_LITEVNA)
     if (U.scan_pick) {                             // scan this group
       U.multi_group = U.sel;
       dt_multi_reset(); dt_go(V_MULTI, 0); dt_multi_scan();
@@ -5843,6 +5873,9 @@ static void dt_select(void) {
     break;
 #endif
   case V_CAL_SETUP:
+#if defined(DT_LITEVNA) && defined(DT_CAL_SETS)
+    if (U.sel == DT_CAL_SAVED_ROW) { dt_sets_open(); U.sets_cal = 1; break; }
+#endif
 #ifdef DT_CAL_EVERYTHING
     U.clr_armed = 0;
 #endif
@@ -5867,7 +5900,7 @@ static void dt_select(void) {
       case S_SCREEN: DT_CFG_FLAGS ^= DT_FLAG_ROT_ALT; dt_apply_rotation(); break;
       case S_JOG:    DT_CFG_FLAGS ^= DT_FLAG_JOG_REV; break;
 #ifdef DT_LITEVNA
-      case S_LANG:   DT_CFG_FLAGS ^= DT_FLAG_LANG; dt_lang = (DT_CFG_FLAGS & DT_FLAG_LANG) ? 1 : 0; break;
+      case S_LANG:   DT_LANG_TOGGLE(); dt_lang = DT_LANG_ON ? 1 : 0; break;
 #endif
       case S_TOUCH:  dt_touch_calibrate(); break;
       case S_REF:    DT_CFG_FLAGS ^= DT_FLAG_Z75; break;
@@ -5900,13 +5933,13 @@ static void dt_select(void) {
         return;
 #ifdef DT_CAL_SETS
       case S_AVG: { unsigned n = DT_AVG_N; n = n >= 8 ? 1 : n * 2;      // off, 2, 4, 8 and round again; the average starts over
-                    config._reserved[3] = (uint8_t)(0xA0 | (n == 8 ? 3 : n == 4 ? 2 : n == 2 ? 1 : 0)); dt_avg_have = 0; break; }
+                    config._reserved[3] = (uint8_t)(0xA0 | DT_AVG_KEEP() | (n == 8 ? 3 : n == 4 ? 2 : n == 2 ? 1 : 0)); dt_avg_have = 0; break; }
       case S_SETS:    dt_sets_open(); return;
 #else
-      case S_BACKUP:  U.sd_armed = 0; { int n = dt_sd_backup(); dt_sd_result(n, " saved"); } U.dirty = true; return;
+      case S_BACKUP:  U.sd_armed = 0; { int n = dt_sd_backup(); dt_sd_result(n, dt_tr(" saved")); } U.dirty = true; return;
       case S_RESTORE:
         if (!U.sd_armed) { U.sd_armed = 1; U.sd_msg = NULL; U.dirty = true; return; }   // first press asks
-        U.sd_armed = 0; { int n = dt_sd_restore(0); dt_sd_result(n, " restored"); } U.dirty = true; return;
+        U.sd_armed = 0; { int n = dt_sd_restore(0); dt_sd_result(n, dt_tr(" restored")); } U.dirty = true; return;
 #endif
       case S_ABOUT:  dt_go(V_ABOUT, 0); return;
     }
@@ -6133,6 +6166,7 @@ static void dt_key(int k) {
       }
     }
     break;
+#ifndef DT_LITEVNA
   case V_MULTI:
     if (U.multi_busy) break;
     if (k == 0) dt_back();
@@ -6144,11 +6178,12 @@ static void dt_key(int k) {
     if (k == 2) dt_multi_scan();
     if (k == 3) dt_select();
     break;
+#endif
 #ifdef DT_CAL_EVERYTHING
   case V_CAL_SETUP:                                // MENU, UP, DOWN, START; on a row calibrated here: ..., CLEAR, START
     if (k == 0) dt_back();
     else if (k == 1 || k == 2) dt_move(k == 1 ? -1 : 1);
-    else if (k == 3 && !U.cal_armed && dt_cal_row_slot(U.sel) >= 0) dt_cal_clear();
+    else if (k == 3 && !U.cal_armed && U.sel < DT_CAL_PRESETS + (dt_band >= 0) && dt_cal_row_slot(U.sel) >= 0) dt_cal_clear();
     else dt_select();
     break;
 #endif
