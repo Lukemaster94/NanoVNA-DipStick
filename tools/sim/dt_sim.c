@@ -994,9 +994,9 @@ static int dt_sim_litevna(void) {
     dt_go(V_ADV, A_FAULT); push(); keyl("BACK");
     lv_cal(1);                                                 // VHF / UHF
     dt_go(V_ADV, A_FAULT); dt_build_model();
-    expect("Advanced lists Cable Fault", !strcmp(M.items[A_FAULT].label, "Cable Fault"));
+    expect("Advanced lists Find Cable Fault", !strcmp(M.items[A_FAULT].label, "Find Cable Fault"));
     push(); loop_once(); loop_once(); dt_build_model();
-    expect("it first says what to connect, with the PORT 1 picture", U.conn == 4 && M.screen == DT_SCR_CONNECT && M.conn == 4 && !strcmp(M.title, "CABLE FAULT"));
+    expect("it first says what to connect, with the PORT 1 picture", U.conn == 4 && M.screen == DT_SCR_CONNECT && M.conn == 4 && !strcmp(M.title, "FIND CABLE FAULT"));
     dt_render(); expect("...and that page fits", !dt_gfx_overflow()); shot("lv_fault_connect");
     keyl("START"); dt_build_model();
     expect("START leaves the page for the chart", U.conn == 0 && M.screen == DT_SCR_CHART);
@@ -1211,13 +1211,13 @@ static int dt_sim_litevna(void) {
     dt_render(); expect("...and fits", !dt_gfx_overflow()); shot("lv_fav_mark");
     dt_pf_load(); expect("the favourite is kept in flash", dt_pf_nfav() == 1 && dt_fav_has(5));
     dt_go(V_GROUPS, 0); dt_build_model();
-    expect("the group list gets one more row: Favourites", M.n_items == n0 + 1 && !strcmp(M.items[M.n_items - 1].label, "Favourites"));
+    expect("the group list gets one more row: Favourites, and it is the first", M.n_items == n0 + 1 && !strcmp(M.items[0].label, "Favourites") && !strcmp(M.items[1].label, dt_groups[0].name));
     dt_render(); expect("...and fits", !dt_gfx_overflow()); shot("lv_fav_group");
-    U.sel = (uint8_t)(M.n_items - 1); dt_select(); dt_build_model();
+    U.sel = 0; dt_select(); dt_build_model();
     expect("it lists the favourites", U.view == V_BANDS && U.group == DT_FAVG && M.n_items == 1 && !strcmp(M.items[0].label, dt_bands[5].name));
     U.sel = 0; dt_select();
     expect("a tap opens that band", dt_band == 5);
-    dt_go(V_GROUPS, 0); U.sel = (uint8_t)(dt_list_len() - 1); dt_select(); dt_build_model();
+    dt_go(V_GROUPS, 0); U.sel = 0; dt_select(); dt_build_model();
     keyl("UNFAV");
     expect("UNFAV takes it off and the row goes", dt_pf_nfav() == 0 && U.view == V_GROUPS);
     dt_build_model();
@@ -1234,8 +1234,11 @@ static int dt_sim_litevna(void) {
   {
     dt_go(V_SETTINGS, S_ITU); while (dt_country() != 0) dt_select();      // Europe
     lv_cal(0); lv_cal(2);                                                // HF and LoRa calibrated, VHF/UHF not
-    dt_go(V_ADV, A_FIT); dt_build_model();
-    expect("Advanced lists Which Bands Fit?", !strcmp(M.items[A_FIT].label, "Which Bands Fit?"));
+    dt_go(V_MENU, M_MULTI); dt_build_model();
+    expect("the main menu has Scan Bands (Multi-band Scan and Which Bands Fit? in one)", !strcmp(M.items[M_MULTI].label, "Scan Bands"));
+    dt_go(V_ADV, 0); dt_build_model();
+    { int found = 0; for (int i = 0; i < M.n_items; i++) if (!strcmp(M.items[i].label, "Which Bands Fit?")) found = 1; expect("Advanced no longer lists Which Bands Fit?", !found); }
+    dt_go(V_MENU, M_MULTI);
     dt_fit_open(); dt_build_model();
     expect("it opens its screen and has rated rows", U.view == V_FIT && U.fit_n > 0);
     int svc = 0, sorted = 1;
@@ -1255,7 +1258,7 @@ static int dt_sim_litevna(void) {
     dt_back(); expect("BACK: Which Bands Fit? again", U.view == V_FIT && !U.cal_ret);
     U.sel = (uint8_t)(U.fit_n); dt_select();
     expect("the not-rated line opens Calibrate", U.view == V_CAL_SETUP);
-    dt_fit_open(); keyl("BACK"); expect("BACK goes to Advanced", U.view == V_ADV && U.sel == A_FIT);
+    dt_fit_open(); keyl("MENU"); expect("MENU goes to the main menu, on Scan Bands", U.view == V_MENU && U.sel == M_MULTI);
     // bands that this region does not have
     dt_go(V_SETTINGS, S_ITU); while (dt_country() != 1) dt_select();     // USA / Canada: Region 2 has everything
     expect("USA keeps 1.25m, 33cm, MURS and GMRS", !dt_band_hidden(12) && !dt_band_hidden(14) && !dt_band_hidden(20) && !dt_band_hidden(22));
@@ -1383,6 +1386,35 @@ static int dt_sim_litevna(void) {
     dt_go(V_SETTINGS, 0); U.set_g = 0; U.sel = 0; jog(-1); dt_build_model(); jog(1); jog(1); jog(1); jog(1); jog(1);
     expect("the jog reaches row 5 and stops", U.sel == 4 || U.sel == 0);
     dt_go(V_MENU, 0); }
+  printf("L5l. Scan Bands (one list for the band scan and Which Bands Fit?), Advanced in groups, clearer cable names, Favourites first\n");
+  { lv_cal(0); lv_cal(1); lv_cal(2);
+    dt_go(V_MENU, M_MULTI); dt_select(); dt_build_model();
+    expect("Scan Bands opens one list with the services and the bands", U.view == V_FIT && !U.fit_grp && !strcmp(M.title, "SCAN BANDS") && U.fit_n > 8);
+    expect("...keys MENU, SCAN, GROUP, OPEN", !strcmp(M.keys[0], "MENU") && !strcmp(M.keys[1], "SCAN") && !strcmp(M.keys[2], "GROUP") && !strcmp(M.keys[3], "OPEN"));
+    dt_render(); expect("...fits", !dt_gfx_overflow()); shot("lv_scan_all");
+    keyl("GROUP"); dt_build_model();
+    expect("GROUP: the first group only, bands in list order, no services", U.view == V_FIT && U.fit_grp == 1 && !strncmp(M.title, "SCAN: ", 6));
+    { int ok = 1, svc = 0; for (int i = 0; i < U.fit_n; i++) { if (U.fit_b[i] & 0x80) svc++; if (i && U.fit_b[i] < U.fit_b[i - 1]) ok = 0; if (U.fit_b[i] < dt_groups[0].first || U.fit_b[i] >= dt_groups[0].first + dt_groups[0].count) ok = 0; }
+      expect("...every row from that group, in order", ok && !svc && U.fit_n > 0); }
+    dt_render(); expect("...fits", !dt_gfx_overflow()); shot("lv_scan_group");
+    for (int g = 1; g <= DT_GROUPS; g++) keyl("GROUP");
+    expect("GROUP goes round: all again", U.view == V_FIT && U.fit_grp == 0);
+    dt_go(V_MENU, 0); dt_build_model(); expect("the menu shows the group or all", M.items[M_MULTI].value && !strcmp(M.items[M_MULTI].value, "all"));
+    dt_go(V_FIT, 0); U.fit_grp = 1; U.fit_nocal = 0; dt_go(V_MENU, M_MULTI); dt_build_model(); expect("...and the group when one is set", !strcmp(M.items[M_MULTI].value, dt_groups[0].name)); U.fit_grp = 0;
+    dt_go(V_ADV, 0); dt_build_model();
+    expect("Advanced: charts, antenna questions, cables and parts, PORT 2", M.sect_n == 4 && !strcmp(M.sect_name[1], "ANTENNA QUESTIONS") && !strcmp(M.items[A_SVC].label, "Radio Services") && !strcmp(M.items[A_RES].label, "Resonance List")
+           && !strcmp(M.items[A_ANT].label, "Antenna Calculator") && !strcmp(M.items[A_COAXT].label, "Coax Impedance") && !strcmp(M.items[A_FAULT].label, "Find Cable Fault") && M.sect_at[2] == A_COAXT);
+    dt_render(); expect("...fits", !dt_gfx_overflow()); shot("lv_advanced_41");
+    for (int i = 0; i < A_COUNT; i++) { dt_go(V_ADV, (uint8_t)i); dt_select(); expect("every Advanced row opens something", U.view != V_ADV); }
+    dt_go(V_MENU, 0); dt_build_model(); expect("main menu: Cable Length and Loss", !strcmp(M.items[M_CABLE].label, "Cable Length and Loss"));
+    dt_go(V_CABLE, 0); dt_build_model(); expect("its title", !strcmp(M.title, "CABLE LENGTH AND LOSS")); dt_render(); expect("...fits", !dt_gfx_overflow()); shot("lv_cable_title");
+    dt_go(V_ADV, A_COAXT); dt_select(); dt_build_model(); expect("Coax Impedance title", U.view == V_COAXT && !strcmp(M.title, "COAX IMPEDANCE")); dt_render(); expect("...fits", !dt_gfx_overflow()); shot("lv_coax_title");
+    // Favourites first
+    dt_fav_toggle(5); dt_go(V_GROUPS, 0); dt_build_model();
+    U.sel = 1; dt_select(); expect("with a favourite, the second row is the first group", U.view == V_BANDS && U.group == 0);
+    dt_back(); dt_build_model(); expect("BACK lands on that group's row", U.view == V_GROUPS && U.sel == 1);
+    U.sel = 0; dt_select(); dt_back(); expect("BACK from the Favourites lands on their row", U.view == V_GROUPS && U.sel == 0);
+    dt_fav_toggle(5); dt_go(V_MENU, 0); }
   printf("L5h2. The power line on Antenna Check: every calibrated band, flat or not\n");
   {
     int shown = 0, calibrated = 0, flat = 0, bad = 0;
@@ -1695,7 +1727,7 @@ static int dt_sim_litevna(void) {
     for (int i = 0; i < SAVEAREA_MAX; i++) slot_used[i] = false;
     attached = PART_COIL;
     dt_go(V_ADV, A_PART); dt_build_model();
-    expect("Advanced lists Coil / Capacitor after Coax Test, on PORT 1", !strcmp(M.items[A_PART].label, "Coil / Capacitor") && !strcmp(M.items[A_PART].value, "PORT 1") && A_PART == A_COAXT + 1);
+    expect("Advanced lists Coil / Capacitor after Find Cable Fault, on PORT 1", !strcmp(M.items[A_PART].label, "Coil / Capacitor") && !strcmp(M.items[A_PART].value, "PORT 1") && A_PART == A_FAULT + 1);
     dt_render(); shot("lv_part_menu"); expect("the Advanced list fits", !dt_gfx_overflow());
     dt_select();
     expect("it opens on the connect page", U.view == V_PART && U.conn == 3);
@@ -2115,7 +2147,7 @@ static int dt_sim_litevna(void) {
           for (int sel = 0; sel < 14; sel++) { dt_open_band(3); loop_once(); dt_go(vs[v], sel); U.conn = 0; dt_render(); } }
       lc_ctx = "help pages";
       for (int v = 0; v < 30; v++) if (dt_help_text(v)) {
-        for (int ch = 0; ch < DT_CHART_COUNT; ch++) { dt_open_band(3); U.chart = ch; U.help_from = v; U.view = V_HELP; U.sel = 0; dt_render(); expect("a help page fits", !dt_help_clipped); }
+        for (int ch = 0; ch < DT_CHART_COUNT; ch++) { dt_open_band(3); U.chart = ch; U.help_from = v; U.view = V_HELP; U.sel = 0; dt_render(); if (dt_help_clipped) printf("     clipped help of view %d (%s) chart %d\n", v, v < 40 ? view_name[v] : "?", ch); expect("a help page fits", !dt_help_clipped); }
       }
       lc_ctx = "saved results";
       while (dt_saved_count()) dt_saved_delete(0);

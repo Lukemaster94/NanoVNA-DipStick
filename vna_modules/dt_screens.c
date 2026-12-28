@@ -2722,7 +2722,7 @@ static void build_coaxt(const dt_model_t *m) {
     y += h;
     row(y, DT_CHECK_ROW_H, "STEP", m->cx_stepv, T->accent_text); y += DT_CHECK_ROW_H + 14;
     wrap(18, y, DT_W - 36, &dt_font_body, T->para,
-         "Coax Test measures a cable with its far end open, then shorted, and works out its impedance (Z0): no length or velocity factor needed.", 18);
+         DT_NM_COAX " measures a cable with its far end open, then shorted, and works out its impedance (Z0): no length or velocity factor needed.", 18);
     y += 4 * 18 + 8;
     wrap(18, y, DT_W - 36, &dt_font_body, T->para,
          "Know the cable's real length? Enter it with the jog or - and +, and it works out the velocity factor (VF) too. Leave it at 0 to skip. Then press NEXT.", 18);
@@ -2772,8 +2772,8 @@ static void build_coaxt(const dt_model_t *m) {
   wrap(18, y, DT_W - 36, DT_SMALL ? &dt_font_small : &dt_font_body, vf_odd ? T->warn : T->para,
        vf_odd ? (DT_SMALL ? "That VF is unlikely (real coax is 0.60 to 0.95): check the length."
                           : "That velocity factor is unlikely (real coax is about 0.60 to 0.95): check the length you entered.")
-              : m->cx_vf > 0 ? (DT_SMALL ? "USE VF saves this velocity factor for Cable Check."
-                                         : "Z0 comes from the open and short readings, so it needs no VF. USE VF saves this velocity factor for Cable Check.")
+              : m->cx_vf > 0 ? (DT_SMALL ? "USE VF saves this velocity factor for " DT_NM_CABLE "."
+                                         : "Z0 comes from the open and short readings, so it needs no VF. USE VF saves this velocity factor for " DT_NM_CABLE ".")
                              : (DT_SMALL ? "Most coax is 50 or 75 " OHM "; ladder line is higher."
                                          : "Z0 comes from the open and short readings, so it needs no VF. Most coax is 50 or 75 " OHM "; twin-lead and ladder line are higher."), DT_SMALL ? 15 : 18);
   soft_keys(m);

@@ -412,3 +412,20 @@ int dt_key_at(const dt_model_t *m, int x);
 char *dt_fmt_uint(char *p, uint32_t v);
 char *dt_fmt_fixed(char *p, float v, int decimals);
 char *dt_fmt_freq(char *p, dt_hz_t hz);     // "14.050 MHz", "595 kHz"
+
+// Names of the cable tools: LiteVNA 64 says what each one does, the other models keep the old names
+#ifdef DT_LITEVNA
+#define DT_NM_CABLE    "Cable Length and Loss"
+#define DT_NM_CABLE_UP "CABLE LENGTH AND LOSS"
+#define DT_NM_CABLE_POSS "the Cable Length and Loss"
+#define DT_NM_COAX     "Coax Impedance"
+#define DT_NM_COAX_UP  "COAX IMPEDANCE"
+#define DT_NM_FAULT_UP "FIND CABLE FAULT"
+#else
+#define DT_NM_CABLE    "Cable Check"
+#define DT_NM_CABLE_UP "CABLE CHECK"
+#define DT_NM_CABLE_POSS "Cable Check's"
+#define DT_NM_COAX     "Coax Test"
+#define DT_NM_COAX_UP  "COAX TEST"
+#define DT_NM_FAULT_UP "CABLE FAULT"
+#endif

@@ -132,7 +132,7 @@ enum { M_CHECK, M_MULTI, M_TUNE, M_SWR, M_CABLE, M_SAVED, M_CAL, M_ADV, M_SETTIN
 #endif
 #ifdef DT_S21
 #ifdef DT_LITEVNA
-enum { A_SMITH, A_RX, A_COAXT, A_PART, A_FAULT, A_ANT, A_SVC, A_FIT, A_RES, A_LOSS, A_FILTER, A_CHOKE, A_COUNT };   // the last three measure through PORT 2
+enum { A_SMITH, A_RX, A_SVC, A_RES, A_ANT, A_COAXT, A_FAULT, A_PART, A_LOSS, A_FILTER, A_CHOKE, A_COUNT };   // charts, antenna questions, cables and parts; the last three measure through PORT 2
 #else
 enum { A_SMITH, A_RX, A_COAXT, A_LOSS, A_FILTER, A_CHOKE, A_COUNT };   // the last three measure through PORT 2
 #endif
@@ -382,6 +382,7 @@ static struct {
   freq_t tune_f;
   uint8_t tune_step, tune_have;
 #ifdef DT_LITEVNA
+  uint8_t fit_grp;                     // Scan Bands: 0 all bands and the services, else the band group (dt_groups index + 1)
   uint8_t cal_ret;                     // a screen with no calibration sent us to Calibrate: this view (bit 7: Cable Check for the port extension) is where it leads back when done
 #endif
   int8_t tune_cal;                     // calibration slot covering tune_f, -1 none
@@ -1200,7 +1201,11 @@ static void dt_saved_text(char *t, const dt_saved_t *r) {
 //------------------------------------------------------------------------------
 static const char *const dt_menu_notes[] = {
   "Big SWR at your target, best SWR, 2:1 width and a trim hint for the chosen band.",
+#ifdef DT_LITEVNA
+  "Rates every calibrated band and radio service for your antenna, best first. GROUP limits it to HF, VHF/UHF or LoRa.",
+#else
   "Best SWR in every band of a group, one sweep each. Good for multiband antennas.",
+#endif
   "One frequency, live: SWR, impedance and L or C. For adjusting a tuner, a whip or a match.",
   "SWR across the band with a marker. Jog moves it, tap the chart to jump.",
   "Length, loss and open or shorted far end of a coax run. Leave the far end open.",
@@ -1228,14 +1233,16 @@ _Static_assert(sizeof dt_menu_notes / sizeof dt_menu_notes[0] == M_COUNT, "one n
 static const char *const dt_adv_notes[] = {
   "Impedance on the Smith chart, with the 2:1 circle and a marker.",
   "Resistance and reactance across the band, with a marker.",
+#ifndef DT_LITEVNA
   "A cable's impedance (Z0) from open and shorted readings, and its VF if you know the length.",
+#endif
 #ifdef DT_LITEVNA
-  "What a coil or a capacitor on PORT 1 is worth, in nH to mH or pF to uF, with its Q and self-resonance.",
-  "Where a cable is open, shorted, kinked or badly joined: echoes against distance, from the length of a few metres up to a hundred. The cable's far end shows too.",
-  "How long to cut the wire for a frequency: a dipole, a quarter-wave vertical with radials, or a full-wave loop. Then straight to Antenna Check.",
   "LoRaWAN, Meshtastic, MeshCore and Wi-Fi HaLow for your country: one tap opens Antenna Check on their frequency.",
-  "Sweeps every calibrated band and lists how well your antenna does on each: best first, in plain words.",
   "Every frequency where the antenna is resonant, with its resistance and SWR. One tap opens Antenna Check there.",
+  "How long to cut the wire for a frequency: a dipole, a quarter-wave vertical with radials, or a full-wave loop. Then straight to Antenna Check.",
+  "A cable's impedance (Z0) from open and shorted readings, and its VF if you know the length.",
+  "Where a cable is open, shorted, kinked or badly joined: echoes against distance, from the length of a few metres up to a hundred. The cable's far end shows too.",
+  "What a coil or a capacitor on PORT 1 is worth, in nH to mH or pF to uF, with its Q and self-resonance.",
 #endif
 #ifdef DT_S21
   "Loss or gain through whatever joins PORT 1 to PORT 2, across the band or wide. Needs the THRU step.",
@@ -1248,13 +1255,19 @@ _Static_assert(sizeof dt_adv_notes / sizeof dt_adv_notes[0] == A_COUNT, "one not
 // Help pages: '#' starts a heading line, '\n' a new paragraph
 static const char *dt_help_text(uint8_t view) {
   switch (view) {
-  case V_ADV:      return "#ADVANCED\nThe screens here go further than SWR: the Smith chart and R + jX across the band, each with a marker, and Coax Test for a cable's impedance.\n"
+  case V_ADV:      return "#ADVANCED\nThe screens here go further than SWR: the Smith chart and R + jX across the band, each with a marker, and "
+#ifdef DT_LITEVNA
+                          "Coax Impedance"
+#else
+                          "Coax Test"
+#endif
+                          " for a cable's impedance.\n"
 #ifdef DT_S21
                           "#PORT 2\nLoss / Gain, Filter Check and Choke Check measure what gets from PORT 1 to PORT 2. They need the THRU step of the calibration, and ask for it.\n"
 #endif
                           "Nothing here is needed to check an antenna. Antenna Check does that. Hold the push, or press MENU, to return to the main menu."
 #ifdef DT_LITEVNA
-                          "\n#MORE TOOLS\nCable Fault finds a break in a cable by its distance. Antenna Calculator gives the wire lengths. Which Bands Fit? rates every band for your antenna.\n"
+                          "\n#MORE TOOLS\nFind Cable Fault finds a break in a cable by its distance. Antenna Calculator gives the wire lengths.\n"
                           "Radio Services lists LoRa, mesh, Wi-Fi HaLow and more for your country, and tunes to them."
 #endif
                           ;
@@ -1304,16 +1317,16 @@ static const char *dt_help_text(uint8_t view) {
                           "GROUP picks HF, VHF/UHF, LoRa or other services. Select a band to open it in Antenna Check.";
 #endif
 
-  case V_COAXT:    return "#COAX TEST\nMeasures a cable's impedance (Z0) and, if you know its real length, its velocity factor (VF). Handy for unmarked coax and home-made lines.\n"
+  case V_COAXT:    return "#" DT_NM_COAX_UP "\nMeasures a cable's impedance (Z0) and, if you know its real length, its velocity factor (VF). Handy for unmarked coax and home-made lines.\n"
                           "Measure with the far end open, then shorted: Z0 = square root of (Z open x Z short), so it needs no length or VF. Needs the HF calibration (and VHF/UHF for short cables).\n"
-                          "USE VF saves the measured VF as Cable Check's custom VF.";
+                          "USE VF saves the measured VF as " DT_NM_CABLE_POSS " custom VF.";
 #ifdef DT_LITEVNA
   case V_ANT:      return "#ANTENNA CALCULATOR\nType the frequency you want to use. It shows how long to cut a dipole (both legs and each leg), a quarter-wave vertical with its radials, and a full-wave loop.\n"
                           "#WIRE FACTOR\nBare wire in free air needs about 95 percent of the wavelength. Insulated wire, thick tubing or a nearby roof or tree need 2 to 5 percent shorter: change the factor with the jog or FACTOR.\n"
                           "#THEN TRIM\nCut a little long. CHECK opens Antenna Check on this frequency: SHORTEN or LENGTHEN tells which way to trim. The lengths are for the wire only, not the feed line.";
   case V_RES:      return "#RESONANCE LIST\nSweeps the whole calibrated range of the band you are on and lists every frequency where the antenna is resonant, with its resistance and SWR. Tap a row to open Antenna Check there.\n"
                           "#READ IT RIGHT\nResonant means the reactance is zero. A low resistance near 50 ohm is a good match; a high one is a harmonic or a trap.";
-  case V_FIT:      return "#WHICH BANDS FIT?\nSweeps every calibrated band once and rates it, best first: GREAT up to SWR 1.5, GOOD up to 2, FAIR up to 3, POOR above. Tap a row to open Antenna Check there.\n"
+  case V_FIT:      return "#SCAN BANDS\nSweeps every calibrated band once and rates it, best first: GREAT up to SWR 1.5, GOOD up to 2, FAIR up to 3, POOR above. Tap a row to open Antenna Check there. GROUP scans one group only.\n"
                           "#SERVICES\nThe services of your country come first. A wide one such as HaLow is rated by its worst SWR over the whole range.\n"
                           "#READ IT RIGHT\nA good SWR only means the antenna matches the radio, not that it radiates well. Bands without a calibration are not rated.";
   case V_SVC:      return "#RADIO SERVICES\nLoRaWAN, Meshtastic, MeshCore and Wi-Fi HaLow for the country chosen in Settings. Tap one: Antenna Check opens on its frequency. Wide services show their middle.\n"
@@ -1325,7 +1338,7 @@ static const char *dt_help_text(uint8_t view) {
 #endif
   case V_TUNE:     return "#TUNE MODE\nOne frequency, measured live: for adjusting a tuner, a matching network or a whip while you watch.\n"
                           "FREQ (or tap the frequency) to type one in. The jog and " MINUS " / + move it by the STEP. The white line on the meter is the best SWR seen since you arrived.";
-  case V_CABLE:    return "#CABLE CHECK\nConnect the coax to PORT 1 with the far end open (nothing on it). Press COAX, tap a cable or press CUSTOM, then press MEASURE.\n"
+  case V_CABLE:    return "#" DT_NM_CABLE_UP "\nConnect the coax to PORT 1 with the far end open (nothing on it). Press COAX, tap a cable or press CUSTOM, then press MEASURE.\n"
                           "Length comes from the coax's velocity factor, so the right type matters.\n"
                           "Loss is one way through the whole run: on the band you last used, and for every band under TABLE. The LoRa rows need a LoRa / 33cm calibration.\n"
                           "If the far end reads as a SHORT, the length shown is the distance to it: look for a short or a crushed spot there.";
@@ -1351,8 +1364,8 @@ static const char *dt_help_text(uint8_t view) {
   case V_CHART:
 #ifdef DT_LITEVNA
     if (U.chart == DT_CHART_FAULT)
-      return "#CABLE FAULT\nEchoes of a cable against distance. Calibrate on PORT 1 without the cable, connect it and leave its far end open: that end is the strongest echo, near 0 dB. Anything before it is a fault or a join.\n"
-             "The distance uses the velocity factor set in Cable Check.\n"
+      return "#" DT_NM_FAULT_UP "\nEchoes of a cable against distance. Calibrate on PORT 1 without the cable, connect it and leave its far end open: that end is the strongest echo, near 0 dB. Anything before it is a fault or a join.\n"
+             "The distance uses the velocity factor set in " DT_NM_CABLE ".\n"
              "Roll the jog to move the marker. ZOOM shows a quarter of the distance, finer. HOLD freezes the sweep. Short cables of a few metres blur: the chart can tell apart only what its width says.";
 #endif
 #ifdef DT_S21
@@ -1729,7 +1742,7 @@ static void dt_build_model(void) {
 #if defined(DT_LITEVNA) && defined(DT_S21)
   if (U.conn) {                                    // the connect page: nothing else of the screen behind it is built
     M.screen = DT_SCR_CONNECT; M.conn = U.conn; M.help = 0;
-    M.title = U.conn == 4 ? "CABLE FAULT" : U.conn == 3 ? "COIL / CAPACITOR" : U.conn == 2 ? "CHOKE CHECK" : "LOSS / GAIN";
+    M.title = U.conn == 4 ? "FIND CABLE FAULT" : U.conn == 3 ? "COIL / CAPACITOR" : U.conn == 2 ? "CHOKE CHECK" : "LOSS / GAIN";
     M.cal = dt_cal_state();
     dt_set_keys("BACK", "START", NULL, NULL); M.key_wide_last = 1;
     return;
@@ -1752,7 +1765,18 @@ static void dt_build_model(void) {
 #endif
     break;
   case V_MENU: {
-    static const char *const labels[M_COUNT] = {"Antenna Check", "Multi-band Scan", "Tune Mode", "SWR Chart", "Cable Check",
+    static const char *const labels[M_COUNT] = {"Antenna Check",
+#ifdef DT_LITEVNA
+                                                "Scan Bands",
+#else
+                                                "Multi-band Scan",
+#endif
+                                                "Tune Mode", "SWR Chart",
+#ifdef DT_LITEVNA
+                                                "Cable Length and Loss",
+#else
+                                                "Cable Check",
+#endif
 #ifndef DT_LITEVNA
                                                 "Saved Results",
 #endif
@@ -1762,7 +1786,11 @@ static void dt_build_model(void) {
     M.cal = dt_cal_state();
     for (int i = 0; i < M_COUNT; i++) M.items[i].label = labels[i];
     M.items[M_CHECK].value = dt_band >= 0 ? dt_bands[dt_band].name : NULL;
+#ifdef DT_LITEVNA
+    M.items[M_MULTI].value = U.fit_grp ? dt_groups[U.fit_grp - 1].name : "all";
+#else
     M.items[M_MULTI].value = dt_groups[U.multi_group].name;
+#endif
     M.items[M_TUNE].value = "one freq";
     M.items[M_CABLE].value = dt_vf_on() ? "Custom" : dt_coax[DT_COAX_IDX].name;
 #ifndef DT_LITEVNA
@@ -1801,12 +1829,11 @@ static void dt_build_model(void) {
   case V_ADV: {
 #ifdef DT_S21
 #ifdef DT_LITEVNA
-    static const char *const labels[A_COUNT] = {"Smith Chart", "R + jX Chart", "Coax Test", "Coil / Capacitor", "Cable Fault", "Antenna Calculator", "Radio Services", "Which Bands Fit?", "Resonance List", "Loss / Gain", "Filter Check", "Choke Check"};
+    static const char *const labels[A_COUNT] = {"Smith Chart", "R + jX Chart", "Radio Services", "Resonance List", "Antenna Calculator", "Coax Impedance", "Find Cable Fault", "Coil / Capacitor", "Loss / Gain", "Filter Check", "Choke Check"};
     M.items[A_PART].value = "PORT 1";
     M.items[A_FAULT].value = "PORT 1";
     M.items[A_ANT].value = "no cable";
     M.items[A_SVC].value = dt_ctry[dt_country()].name;
-    M.items[A_FIT].value = "scan all";
     M.items[A_RES].value = "PORT 1";
 #else
     static const char *const labels[A_COUNT] = {"Smith Chart", "R + jX Chart", "Coax Test", "Loss / Gain", "Filter Check", "Choke Check"};
@@ -1826,10 +1853,18 @@ static void dt_build_model(void) {
     M.items[A_COAXT].value = "Z0, VF";
     M.n_items = A_COUNT;
 #if defined(DT_LITEVNA) && defined(DT_S21)
+#ifdef DT_LITEVNA
+    M.sect_n = 4;
+    M.sect_at[0] = A_SMITH; M.sect_name[0] = "CHARTS";
+    M.sect_at[1] = A_SVC;   M.sect_name[1] = "ANTENNA QUESTIONS";
+    M.sect_at[2] = A_COAXT; M.sect_name[2] = "CABLES AND PARTS";
+    M.sect_at[3] = A_LOSS;  M.sect_name[3] = "THROUGH PORT 2";
+#else
     M.sect_n = 3;
     M.sect_at[0] = A_SMITH; M.sect_name[0] = "CHARTS";
     M.sect_at[1] = A_COAXT; M.sect_name[1] = "CABLES, PARTS, ANTENNAS";
     M.sect_at[2] = A_LOSS;  M.sect_name[2] = "THROUGH PORT 2";
+#endif
 #endif
     M.note = dt_adv_notes[U.sel < A_COUNT ? U.sel : 0];
     dt_set_keys("MENU", "UP", "DOWN", "OPEN");
@@ -2007,10 +2042,11 @@ static void dt_build_model(void) {
     if (U.band_pick) { M.n_items = DT_GROUPS; M.note = "Pick a group, then the band for this screen."; }
 #endif
 #ifdef DT_LITEVNA
-    if (dt_pf_nfav()) {                            // the Favourites, last: nothing changes for anyone who has none
+    if (dt_pf_nfav()) {                            // the Favourites first: nothing changes for anyone who has none
       static char fav[14];
       char *t = dt_fmt_uint(fav, (uint32_t)dt_pf_nfav()); strcpy(t, dt_pf_nfav() == 1 ? " band" : " bands");
-      M.items[M.n_items].label = "Favourites"; M.items[M.n_items].value = fav; M.n_items++;
+      for (int i = M.n_items; i > 0; i--) M.items[i] = M.items[i - 1];       // the Favourites first: the quickest way to your own bands
+      M.items[0].label = "Favourites"; M.items[0].value = fav; M.items[0].value_good = M.items[0].value_warn = 0; M.items[0].stars = 0; M.n_items++;
     }
 #endif
     dt_set_keys(dt_band >= 0 ? "BACK" : "MENU", "UP", "DOWN", "SELECT");
@@ -2394,7 +2430,7 @@ static void dt_build_model(void) {
   case V_CHART: {
     static const char *const titles[DT_CHART_COUNT] = {"SWR CHART", "SMITH CHART", "R + jX CHART"};
 #ifdef DT_S21
-    M.screen = DT_SCR_CHART; M.title = U.chart < DT_CHART_COUNT ? titles[U.chart] : U.chart == DT_CHART_FAULT ? "CABLE FAULT" : "LOSS / GAIN";
+    M.screen = DT_SCR_CHART; M.title = U.chart < DT_CHART_COUNT ? titles[U.chart] : U.chart == DT_CHART_FAULT ? "FIND CABLE FAULT" : "LOSS / GAIN";
 #else
     M.screen = DT_SCR_CHART; M.title = titles[U.chart];
 #endif
@@ -2405,7 +2441,7 @@ static void dt_build_model(void) {
     if (dt_band >= 0) { M.band_lo = dt_band_lo(dt_band); M.band_hi = dt_band_hi(dt_band); }
 #ifdef DT_LITEVNA
     if (U.chart == DT_CHART_FAULT) {               // echoes against distance
-      M.title = "CABLE FAULT"; M.band = NULL; M.band_lo = M.band_hi = 0;
+      M.title = "FIND CABLE FAULT"; M.band = NULL; M.band_lo = M.band_hi = 0;
       M.flt_nocal = U.fault_nocal; M.flt_feet = !(DT_CFG_FLAGS & DT_FLAG_METRES); M.flt_zoom = U.fault_zoom;
       dt_set_keys("BACK", dt_hold ? "RESUME" : "HOLD", U.fault_zoom ? "FULL" : "ZOOM", U.fault_nocal ? "CAL" : NULL);
       if (U.fault_nocal) { M.cal = -1; break; }
@@ -2684,7 +2720,12 @@ static void dt_build_model(void) {
     float vf = dt_coax[ci].vf;
     const char *cname = dt_coax[ci].name;
     if (!U.cab_pick && !U.vf_edit && dt_vf_on()) { vf = dt_vf_hh() / 100.0f; cname = "Custom"; }
-    M.screen = DT_SCR_CABLE; M.title = U.vf_edit ? "CUSTOM VF" : "CABLE CHECK";
+    M.screen = DT_SCR_CABLE; M.title = U.vf_edit ? "CUSTOM VF" :
+#ifdef DT_LITEVNA
+                                           "CABLE LENGTH AND LOSS";
+#else
+                                           "CABLE CHECK";
+#endif
     { int cs = dt_cal_slot_for(3000000, 28000000);   // the HF calibration Cable Check measures with
       M.cal = dt_slot_state(cs >= 0 ? cs : dt_any_cal_slot()); }
     M.cab_busy = U.cab_busy; M.cab_nocal = U.cab_nocal;
@@ -2761,7 +2802,8 @@ static void dt_build_model(void) {
     break;
   }
   case V_FIT: {
-    M.screen = DT_SCR_LIST; M.title = "WHICH BANDS FIT?";
+    M.screen = DT_SCR_LIST; M.title = "SCAN BANDS";
+    if (U.fit_grp) { static char gt[24]; strcpy(gt, "SCAN: "); strcpy(gt + 6, dt_groups[U.fit_grp - 1].name); M.title = gt; }
     for (int i = 0; i < U.fit_n; i++) {
       float sw = U.multi_swr[i];
       char *t = dt_multi_txt[i];
@@ -2782,9 +2824,9 @@ static void dt_build_model(void) {
       char *t = dt_fmt_uint(nc, U.fit_nocal); strcpy(t, U.fit_nocal == 1 ? " band not rated" : " bands not rated");
       M.items[M.n_items].label = nc; M.items[M.n_items].value = "CALIBRATE"; M.items[M.n_items].value_warn = 1; M.n_items++;
     }
-    M.note = U.multi_busy ? DT_SCANNING_NOTE : U.fit_n ? "A good SWR means matched, not that it radiates well." : "No calibrated band yet: calibrate first.";
+    M.note = U.multi_busy ? DT_SCANNING_NOTE : U.fit_n ? "A good SWR means matched, not that it radiates well. GROUP: HF, VHF/UHF, LoRa or other." : "No calibrated band yet: calibrate first.";
     M.note_tight = 1;
-    dt_set_keys("BACK", "SCAN", NULL, "OPEN");
+    dt_set_keys("MENU", "SCAN", "GROUP", "OPEN");
     break;
   }
   case V_SVC: {
@@ -2827,7 +2869,12 @@ static void dt_build_model(void) {
   case V_COAXT: {
     static char len[12], stepv[12];
     bool feet = !(DT_CFG_FLAGS & DT_FLAG_METRES);
-    M.screen = DT_SCR_COAXT; M.title = "COAX TEST";
+    M.screen = DT_SCR_COAXT;
+#ifdef DT_LITEVNA
+    M.title = "COAX IMPEDANCE";
+#else
+    M.title = "COAX TEST";
+#endif
     M.cx_step = U.cx_step; M.cx_busy = U.cx_busy;
     M.cx_unit = feet ? "ft" : "m";
     if (U.cx_len10) { dt_fmt_fixed(len, U.cx_len10 / 10.0f, 1); M.cx_len = len; }
@@ -3930,7 +3977,7 @@ static bool dt_band_hidden(int b) {
   return b == 12 || b == 14 || b == 20 || b == 22;
 }
 static void dt_fit_scan(void) {
-  int loaded = -1, ns = dt_svcg_n(0);
+  int loaded = -1, ns = U.fit_grp ? 0 : dt_svcg_n(0);        // one group: its bands only, in the order of the list
   if (ns > 8) ns = 8;
   float svc_sw[8];                                          // the SWR of a service; -1: no calibration covers it
   U.fit_n = 0; U.fit_nocal = 0;
@@ -3963,6 +4010,7 @@ static void dt_fit_scan(void) {
   for (int b = 0; b < last; b++) {
     if (DT_SCAN_STOPPED()) break;
     if (dt_band_hidden(b)) continue;
+    if (U.fit_grp && (b < dt_groups[U.fit_grp - 1].first || b >= dt_groups[U.fit_grp - 1].first + dt_groups[U.fit_grp - 1].count)) continue;
     int slot = dt_band_cal_slot(b);
     if (slot < 0) { U.fit_nocal++; continue; }
     dt_render();
@@ -3973,7 +4021,9 @@ static void dt_fit_scan(void) {
     float smin = INFINITY;
     for (int k = 0; k < sweep_points; k++) { float sw = dt_swr_point(k); if (sw < smin) { smin = sw; imin = k; } }
     if (!(smin < 99.0f)) smin = 99.0f;
-    dt_fit_put((uint8_t)b, smin, getFrequency(imin), 0);
+    if (U.fit_grp) {                                         // a group keeps the order of its list
+      if (U.fit_n < DT_MULTI_MAX) { int at = U.fit_n++; U.fit_b[at] = (uint8_t)b; U.multi_swr[at] = smin; U.multi_f[at] = getFrequency(imin); }
+    } else dt_fit_put((uint8_t)b, smin, getFrequency(imin), 0);
   }
   DT_SCAN_END();
   U.multi_busy = 0;
@@ -4608,7 +4658,7 @@ static void dt_back(void) {
     case V_GROUPS:    dt_go(dt_band >= 0 ? V_CHECK : V_MENU, 0); break;
 #endif
 #ifdef DT_LITEVNA
-    case V_BANDS:     dt_go(V_GROUPS, U.group == DT_GROUPS ? (U.band_pick ? DT_GROUPS : DT_GROUPS + 1) : U.group); break;
+    case V_BANDS:     dt_go(V_GROUPS, U.group == DT_GROUPS ? 0 : U.group + (dt_pf_nfav() ? 1 : 0)); break;
 #else
     case V_BANDS:     dt_go(V_GROUPS, U.group); break;
 #endif
@@ -4668,7 +4718,11 @@ static void dt_back(void) {
 #endif
       dt_go(U.kp_target ? V_CHECK : V_TUNE, 0); break;
 #ifdef DT_CUSTOM_RANGE
+#ifdef DT_LITEVNA
+    case V_CUSTOM:    dt_go(V_GROUPS, DT_GROUPS + (dt_pf_nfav() ? 1 : 0)); break;
+#else
     case V_CUSTOM:    dt_go(V_GROUPS, DT_GROUPS); break;
+#endif
 #endif
     case V_CHART:                                  // back to the menu it was opened from
 #ifdef DT_S21
@@ -4688,7 +4742,7 @@ static void dt_back(void) {
     case V_PART:      dt_go(V_ADV, A_PART); break;
     case V_ANT:       dt_go(V_ADV, A_ANT); break;
     case V_SVC:       if (U.svc_g) { int g = U.svc_g - 1; U.svc_g = 0; dt_go(V_SVC, (uint8_t)dt_svcgrp_row(g)); } else dt_go(V_ADV, A_SVC); break;
-    case V_FIT:       dt_go(V_ADV, A_FIT); break;
+    case V_FIT:       dt_go(V_MENU, M_MULTI); break;
     case V_RES:       dt_go(V_ADV, A_RES); break;
 #endif
     case V_ADV:       dt_go(V_MENU, M_ADV); break;
@@ -4732,7 +4786,11 @@ static void dt_pick_start(void) {
   int sel = 0;
   for (int i = 0; i < DT_GROUPS; i++)
     if (dt_band >= dt_groups[i].first && dt_band < dt_groups[i].first + dt_groups[i].count) sel = i;
+#ifdef DT_LITEVNA
+  dt_go(V_GROUPS, (uint8_t)(sel + (dt_pf_nfav() ? 1 : 0)));
+#else
   dt_go(V_GROUPS, sel);
+#endif
   U.group = sel;
   U.band_pick = t;
 }
@@ -5663,7 +5721,9 @@ static void dt_select(void) {
   case V_MENU:
     switch (U.sel) {
       case M_CHECK:    if (dt_band >= 0) dt_open_check(); else dt_go(V_GROUPS, 0); break;
-#ifdef DT_SCAN_GROUPS
+#ifdef DT_LITEVNA
+      case M_MULTI:    dt_fit_open(); break;                // one list for the band scan and the rating of the bands
+#elif defined(DT_SCAN_GROUPS)
       case M_MULTI:    dt_scan_groups(1); break;
 #else
       case M_MULTI:    dt_multi_reset(); dt_go(V_MULTI, 0); dt_multi_scan(); break;
@@ -5693,11 +5753,14 @@ static void dt_select(void) {
     if (U.sel == A_FAULT) { dt_fault_open(); break; }
     if (U.sel == A_ANT) { dt_ant_open(); break; }
     if (U.sel == A_SVC) { U.svc_g = 0; dt_go(V_SVC, 0); break; }
-    if (U.sel == A_FIT) { dt_fit_open(); break; }
     if (U.sel == A_RES) { dt_res_open(); break; }
 #endif
     if (U.sel == A_COAXT) { U.cx_step = 0; U.cx_err = 0; if (!U.cx_lstep) U.cx_lstep = 1; dt_go(V_COAXT, 0); }
+#ifdef DT_LITEVNA
+    else if (U.sel <= A_RX) { U.chart_adv = 1; dt_chart_open(DT_CHART_SMITH + U.sel - A_SMITH); }
+#else
     else if (U.sel < A_COAXT) { U.chart_adv = 1; dt_chart_open(DT_CHART_SMITH + U.sel - A_SMITH); }
+#endif
 #ifdef DT_S21
     else if (U.sel == A_LOSS)   { dt_s21_open(V_CHART); DT_CONN_SET(1); }
     else if (U.sel == A_FILTER) dt_s21_open(V_FILTER);
@@ -5737,7 +5800,7 @@ static void dt_select(void) {
     }
 #endif
 #ifdef DT_LITEVNA
-    if (dt_pf_nfav() && U.sel == dt_list_len() - 1) { U.group = DT_FAVG; dt_go(V_BANDS, 0); break; }   // the Favourites
+    if (dt_pf_nfav()) { if (U.sel == 0) { U.group = DT_FAVG; dt_go(V_BANDS, 0); break; } U.sel--; }   // the Favourites are the first row; below it the rows as they were
 #endif
 #ifdef DT_CUSTOM_RANGE
     if (U.sel == DT_GROUPS) { dt_custom_open(); break; }
@@ -6020,6 +6083,7 @@ static void dt_key(int k) {
     if (U.multi_busy) break;
     if (k == 0) dt_back();
     if (k == 1) dt_fit_scan();
+    if (k == 2) { U.fit_grp = (uint8_t)((U.fit_grp + 1) % (DT_GROUPS + 1)); dt_fit_open(); }   // all, then each group in turn
     if (k == 3) dt_select();
     break;
   case V_ANT:                                      // BACK, FREQ, FACTOR, CHECK
