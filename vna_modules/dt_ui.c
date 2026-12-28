@@ -51,7 +51,12 @@ void lcd_set_flip(bool flip);
 #define DT_FLAG_CLASSIC  DT_FLAG_ITU0   // old name kept for the sim's legacy-flag test
 // Theme byte: low nibble theme, high nibble Cable Check coax type
 #ifdef DT_LITEVNA
-#define DT_THEME_IDX     ((DT_CFG_THEME & 0x0F) < DT_THEME_COUNT ? (DT_CFG_THEME & 0x0F) : DT_THEME_COUNT - 1)   // a number from a later firmware: the last theme, not a wrong one
+// LiteVNA 64 has three themes: 0 PURPLE, 1 NIGHT, 2 PHOSPHOR. The stored number stays what older builds wrote (PURPLE 5, NIGHT 1,
+// PHOSPHOR 3), so a setting, an old backup and a way back to an older build all agree. Anything else (a theme that is gone, an
+// empty or new config, a number from a later build) is PURPLE.
+static const uint8_t dt_theme_code[3] = { 5, 1, 3 };
+static int dt_theme_of(unsigned s) { s &= 0x0F; return s == 1 ? 1 : s == 3 ? 2 : 0; }
+#define DT_THEME_IDX     dt_theme_of(DT_CFG_THEME)
 #else
 #define DT_THEME_IDX     ((DT_CFG_THEME & 0x0F) % DT_THEME_COUNT)
 #endif
@@ -1655,7 +1660,7 @@ static bool dt_ref21_have(void) {
 }
 static void dt_ref21_toggle(void) {
   if (dt_ref21_have()) { dt_ref21_n = 0; return; }                  // REF OFF
-  if (!U.have || sweep_points < 2) return;
+  if (!U.have || sweep_points < 2 || !dt_sweep_whole()) return;   // never a half-updated sweep (HOLD pressed in mid-sweep: "Holding...")
   for (int i = 0; i < DT_CHART_MAX; i++) {
     float v = dt_s21_db(i * (sweep_points - 1) / (DT_CHART_MAX - 1));
     dt_ref21[i] = (int16_t)(v > 200.0f ? 20000 : v < -200.0f ? -20000 : (v == v ? v : -200.0f) * 100.0f);
@@ -2298,7 +2303,7 @@ static void dt_build_model(void) {
     if (U.set_arm && U.sel < 6) { M.items[U.sel].value = "press again"; M.items[U.sel].value_warn = 1; }
     M.n_items = 6;
     M.note = U.sel == 5 ? (U.set_arm == 1 ? "SAVE again replaces the backup file."
-           : U.set_arm == 2 ? "The file is good. LOAD again puts everything in it back: settings, saved results, favourites and all calibrations."
+           : U.set_arm == 2 ? "The file is good. LOAD again puts everything in it back: settings, results, favourites and calibrations. A slot that is empty in the file is emptied here."
            : "Settings, saved results, favourites, targets, country and every calibration in one file on the card.")
            : U.set_arm == 1 ? "SAVE again replaces this set with the calibrations in the unit."
            : U.set_arm == 2 ? "LOAD again replaces the calibrations in the unit with this set. Save them first if you still need them."
@@ -4956,6 +4961,8 @@ static bool dt_set_file_sum(const char *name, uint32_t *sum) {
   return ok;
 }
 
+#define DT_BK_OLD  "DIPSTICK/ALL.OLD"                          // the good backup waits here for the instant of the swap, then it goes back if the swap fails
+#define DT_BK_TMP  "DIPSTICK/ALL.TMP"                          // written first; the good backup is replaced only when this one is whole
 #define DT_BK_FILE "DIPSTICK/ALL.DSB"                          // everything in one file, see dt_bk_save
 #define DT_BK_MAGIC 0x4B425444u                              // "DTBK"
 // What is on the card: per set empty, saved, or the same as the unit now; and the old backup's files
@@ -5068,7 +5075,7 @@ static void dt_bk_w32(uint32_t v) { dt_bk_w(&v, 4); }
 static int dt_bk_save(void) {
   if (f_mount(fs_volume, "", 1) != FR_OK) return -1;
   f_mkdir("DIPSTICK");
-  if (f_open(fs_file, DT_BK_FILE, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) return -2;
+  if (f_open(fs_file, DT_BK_TMP, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) return -2;
   dt_bk_c = 0xFFFFFFFFu; dt_bk_ok = true;
   uint32_t mask = 0; int n = 0;
   for (int id = 0; id < SAVEAREA_MAX; id++) if (get_properties(id)) { mask |= 1u << id; n++; }
@@ -5079,7 +5086,11 @@ static int dt_bk_save(void) {
   uint32_t crc = ~dt_bk_c; UINT w = 0;
   if (dt_bk_ok && (f_write(fs_file, &crc, 4, &w) != FR_OK || w != 4)) dt_bk_ok = false;
   if (f_close(fs_file) != FR_OK) dt_bk_ok = false;
-  if (!dt_bk_ok) { f_unlink(DT_BK_FILE); return -2; }          // a half file would pass for a backup
+  if (!dt_bk_ok) { f_unlink(DT_BK_TMP); return -2; }           // a half file never replaces the good backup
+  f_unlink(DT_BK_OLD);
+  bool had = f_rename(DT_BK_FILE, DT_BK_OLD) == FR_OK;            // FatFs does not rename over a file that is there
+  if (f_rename(DT_BK_TMP, DT_BK_FILE) != FR_OK) { if (had) f_rename(DT_BK_OLD, DT_BK_FILE); f_unlink(DT_BK_TMP); return -2; }   // the old backup is back
+  f_unlink(DT_BK_OLD);
   return n;
 }
 static bool dt_bk_rd(void *p, uint32_t n) { UINT r = 0; return f_read(fs_file, p, n, &r) == FR_OK && r == n; }
@@ -5112,7 +5123,13 @@ static int dt_bk_load(int apply) {
   if (!apply) { f_close(fs_file); return slots; }
   int bad = 0, n = 0;
   ok = f_lseek(fs_file, 12) == FR_OK && dt_bk_rd(&config, sizeof config);          // the settings
-  if (ok) { config_save(); }
+  if (ok) {
+    config_save();
+#ifdef DT_LITEVNA
+    if (config._brightness >= 10 && config._brightness <= 100) lcd_setBrightness(config._brightness);   // the restored settings take effect now, not at the next start
+    dt_apply_rotation();
+#endif
+  }
   ok = ok && f_lseek(fs_file, 16 + sizeof config) == FR_OK && dt_bk_rd(spi_buffer, DT_RESULTS_SIZE);
   if (ok) DT_SAVED_WRITE(spi_buffer);                                              // results, names, preferences
   dt_pf_load();
@@ -5661,7 +5678,11 @@ static void dt_select(void) {
     if (!U.set_g) { if (U.sel < 4) { int g = U.sel; U.set_g = (uint8_t)(g + 1); U.sel = dt_set_lo[g]; U.dirty = true; } return; }   // a group opens
 #endif
     switch (U.sel) {
+#ifdef DT_LITEVNA
+      case S_THEME:  DT_CFG_THEME = (DT_CFG_THEME & 0xF0) | dt_theme_code[(DT_THEME_IDX + 1) % DT_THEME_COUNT]; break;
+#else
       case S_THEME:  DT_CFG_THEME = (DT_CFG_THEME & 0xF0) | ((DT_THEME_IDX + 1) % DT_THEME_COUNT); break;
+#endif
       case S_BRIGHT: config._brightness = config._brightness >= 100 ? 25 : config._brightness + 25 - config._brightness % 25;
 #if defined(__LCD_BRIGHTNESS__) || defined(DT_LITEVNA)
                      lcd_setBrightness(config._brightness);

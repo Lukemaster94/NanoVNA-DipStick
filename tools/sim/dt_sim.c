@@ -527,7 +527,7 @@ static void sim_flash_write(const void *buf) { memcpy(fake_flash, buf, DT_RESULT
 #define __USE_SD_CARD__
 typedef unsigned UINT;
 typedef int FRESULT;
-enum { FR_OK = 0, FR_NO_FILE = 4, FR_EXIST = 8 };
+enum { FR_OK = 0, FR_DISK_ERR = 1, FR_NO_FILE = 4, FR_EXIST = 8 };
 #define FA_READ 1
 #define FA_WRITE 2
 #define FA_CREATE_NEW 4
@@ -547,7 +547,13 @@ static int sim_sd_find(const char *n) { for (int i = 0; i < SIM_FILES; i++) if (
 static FRESULT f_mount(FATFS *f, const char *p, int o) { (void)f; (void)p; (void)o; return sim_sd_present ? FR_OK : 3; }
 static FRESULT f_mkdir(const char *n) { (void)n; return FR_OK; }
 static FRESULT f_unlink(const char *n) { int i = sim_sd_find(n); if (i < 0) return FR_NO_FILE; free(sim_sd[i].data); memset(&sim_sd[i], 0, sizeof sim_sd[i]); return FR_OK; }
-static FRESULT f_open(FIL *fp, const char *n, int mode) {
+
+static int sim_rename_fail = 0;                                  // the next f_rename fails: the swap of the backup must put the old one back
+static FRESULT f_rename(const char *o, const char *n) {         // as FatFs: no rename over a file that is there
+  int i = sim_sd_find(o); if (i < 0) return FR_NO_FILE;
+  if (sim_rename_fail > 0 && --sim_rename_fail == 0) return FR_DISK_ERR;
+  if (sim_sd_find(n) >= 0) return FR_EXIST;
+  snprintf(sim_sd[i].name, sizeof sim_sd[i].name, "%s", n); return FR_OK; }static FRESULT f_open(FIL *fp, const char *n, int mode) {
   int i = sim_sd_find(n);
   if (mode & FA_WRITE) {
     if (i >= 0 && (mode & FA_CREATE_NEW)) return FR_EXIST;
@@ -586,6 +592,11 @@ static void layout_check(void);
 static void layout_snap(void);
 #define DT_LAYOUT_AFTER() layout_snap()
 #include "../../vna_modules/dt_ui.c"
+#ifdef DT_LITEVNA
+#define TH(i) dt_theme_code[i]          // the stored number of theme i (PURPLE 5, NIGHT 1, PHOSPHOR 3)
+#else
+#define TH(i) (i)
+#endif
 #undef main
 
 //------------------------------------------------------------------------------
@@ -1593,6 +1604,18 @@ static int dt_sim_litevna(void) {
     sim_sd[fi].size += 100;
     sim_sd_present = 0; keyl("LOAD"); dt_build_model();
     expect("with no card it says so", !strcmp(M.items[5].value, "no card")); sim_sd_present = 1;
+    // SAVE over a backup that is there: written as ALL.TMP first, swapped in as a whole; FatFs does not rename over a file
+    { sim_sd_present = 1; U.set_arm = 0; dt_go(V_SETS, 5); dt_build_model();
+      size_t was = sim_sd[sim_sd_find("DIPSTICK/ALL.DSB")].size;
+      keyl("SAVE"); expect("SAVE on the file that is there asks first", U.set_arm == 1); dt_build_model(); keyl("CONFIRM"); dt_build_model();
+      int f2 = sim_sd_find("DIPSTICK/ALL.DSB");
+      expect("...then it replaces it as a whole file, no .TMP or .OLD left behind",
+             f2 >= 0 && sim_sd[f2].size == was && sim_sd_find("DIPSTICK/ALL.TMP") < 0 && sim_sd_find("DIPSTICK/ALL.OLD") < 0 && !strcmp(M.items[5].value, "saved"));
+      sim_rename_fail = 2; keyl("SAVE"); dt_build_model(); keyl("CONFIRM"); dt_build_model();          // the swap fails: the second rename (TMP -> DSB)
+      f2 = sim_sd_find("DIPSTICK/ALL.DSB");
+      expect("when the swap fails the old backup is still there, whole, and the error shows red",
+             f2 >= 0 && sim_sd[f2].size == was && sim_sd_find("DIPSTICK/ALL.TMP") < 0 && sim_sd_find("DIPSTICK/ALL.OLD") < 0 && M.items[5].value_warn == 9);
+      sim_rename_fail = 0; keyl("BACK"); dt_go(V_SETS, 5); dt_build_model(); }
     memcpy(fake_flash, page_a, sizeof page_a); DT_CFG_THEME = 0;
   }
 #endif
@@ -1767,7 +1790,7 @@ static int dt_sim_litevna(void) {
         sim_sd_present = 0; keyl("TO SD"); dt_build_model();
         expect("no card is an error message (red)", M.note_kind == 2 && !strcmp(M.exp_msg, "No SD card in the slot"));
         for (int th = 0; th < DT_THEME_COUNT; th++) {
-          uint8_t keep = DT_CFG_THEME; DT_CFG_THEME = (DT_CFG_THEME & 0xF0) | (uint8_t)th;
+          uint8_t keep = DT_CFG_THEME; DT_CFG_THEME = (DT_CFG_THEME & 0xF0) | (uint8_t)TH(th);
           dt_build_model(); dt_render(); expect("the error line fits in every theme", !dt_gfx_overflow());
           char nm[24]; snprintf(nm, sizeof nm, "err_theme%d", th); shot(nm);
           const dt_theme_t *T_ = &dt_themes[th];
@@ -1778,14 +1801,14 @@ static int dt_sim_litevna(void) {
           expect(b, ce >= 4.5 && cy >= 4.5 && cg >= 4.5 && ca >= 4.5);
           DT_CFG_THEME = keep;
         }
-        for (int pv = 5; pv < DT_THEME_COUNT; pv++) {   // the purple themes: the main menu, Antenna Check with an error, a chart
-          uint8_t keep = DT_CFG_THEME; DT_CFG_THEME = (DT_CFG_THEME & 0xF0) | (uint8_t)pv;
+        for (int pv = 0; pv < 1; pv++) {   // the purple themes: the main menu, Antenna Check with an error, a chart
+          uint8_t keep = DT_CFG_THEME; DT_CFG_THEME = (DT_CFG_THEME & 0xF0) | (uint8_t)TH(pv);
           char nm[32];
           dt_build_model(); expect("a purple theme", !strncmp(dt_themes[pv].name, "PURPLE", 6) && M.theme == pv);
           dt_go(V_CHECK, 0); dt_open_band(3); loop_once(); loop_once(); sim_sd_present = 0; keyl("HOLD"); keyl("TO SD"); dt_build_model(); dt_render();
-          expect("Antenna Check fits in it", !dt_gfx_overflow()); snprintf(nm, sizeof nm, "purple%d_check_error", pv - 4); shot(nm); keyl("RESUME");
-          dt_go(V_MENU, 0); dt_build_model(); dt_render(); expect("the main menu fits in it", !dt_gfx_overflow()); snprintf(nm, sizeof nm, "purple%d_menu", pv - 4); shot(nm);
-          dt_open_band(3); loop_once(); loop_once(); dt_chart_open(DT_CHART_SWR); loop_once(); dt_build_model(); dt_render(); expect("a chart fits in it", !dt_gfx_overflow()); snprintf(nm, sizeof nm, "purple%d_chart", pv - 4); shot(nm);
+          expect("Antenna Check fits in it", !dt_gfx_overflow()); snprintf(nm, sizeof nm, "purple%d_check_error", pv + 1); shot(nm); keyl("RESUME");
+          dt_go(V_MENU, 0); dt_build_model(); dt_render(); expect("the main menu fits in it", !dt_gfx_overflow()); snprintf(nm, sizeof nm, "purple%d_menu", pv + 1); shot(nm);
+          dt_open_band(3); loop_once(); loop_once(); dt_chart_open(DT_CHART_SWR); loop_once(); dt_build_model(); dt_render(); expect("a chart fits in it", !dt_gfx_overflow()); snprintf(nm, sizeof nm, "purple%d_chart", pv + 1); shot(nm);
           {                                           // error red against the accent: well apart in hue (at least 35 degrees)
             #define HUE(c) ({ double r_ = (((c) >> 11) & 31) / 31.0, g_ = (((c) >> 5) & 63) / 63.0, b_ = ((c) & 31) / 31.0, mx_ = fmax(r_, fmax(g_, b_)), mn_ = fmin(r_, fmin(g_, b_)), d_ = mx_ - mn_, h_; \
               h_ = d_ == 0 ? 0 : mx_ == r_ ? 60 * fmod((g_ - b_) / d_ + 6, 6) : mx_ == g_ ? 60 * ((b_ - r_) / d_ + 2) : 60 * ((r_ - g_) / d_ + 4); h_; })
@@ -1794,9 +1817,15 @@ static int dt_sim_litevna(void) {
           }
           DT_CFG_THEME = keep;
         }
-        { int sv = DT_CFG_THEME; DT_CFG_THEME = (DT_CFG_THEME & 0xF0) | (uint8_t)(DT_THEME_COUNT - 1); dt_go(V_SETTINGS, S_THEME); push(); dt_build_model();
-          expect("CHANGE on Theme goes on from the last theme to DT", DT_THEME_IDX == 0);
-          DT_CFG_THEME = (DT_CFG_THEME & 0xF0) | 0x0F; expect("a number past the last theme means the last theme", DT_THEME_IDX == DT_THEME_COUNT - 1);
+        { int sv = DT_CFG_THEME; DT_CFG_THEME = (DT_CFG_THEME & 0xF0) | (uint8_t)TH(DT_THEME_COUNT - 1); dt_go(V_SETTINGS, S_THEME); push(); dt_build_model();
+          expect("CHANGE on Theme goes on from the last theme to PURPLE", DT_THEME_IDX == 0);
+          DT_CFG_THEME = (DT_CFG_THEME & 0xF0) | 0x0F; expect("a number nobody knows means PURPLE", DT_THEME_IDX == 0);
+          { static const struct { uint8_t stored, idx; } tm[] = { {0,0}, {1,1}, {2,0}, {3,2}, {4,0}, {5,0}, {6,0}, {7,0} };   // what older builds wrote
+            int bad = 0; for (unsigned q = 0; q < sizeof tm / sizeof tm[0]; q++) { DT_CFG_THEME = (DT_CFG_THEME & 0xF0) | tm[q].stored; if (DT_THEME_IDX != tm[q].idx) bad++; }
+            expect("NIGHT (1) and PHOSPHOR (3) from an older build are kept, DT, DAY, CB SAFE and the rest become PURPLE", !bad);
+            DT_CFG_THEME = (DT_CFG_THEME & 0xF0) | 3; dt_build_model(); expect("...PHOSPHOR is the third theme by name", !strcmp(dt_themes[M.theme].name, "PHOSPHOR"));
+            DT_CFG_THEME = (DT_CFG_THEME & 0xF0) | 1; dt_build_model(); expect("...NIGHT the second", !strcmp(dt_themes[M.theme].name, "NIGHT"));
+            DT_CFG_THEME = (DT_CFG_THEME & 0xF0) | 5; dt_build_model(); expect("...PURPLE the first", !strcmp(dt_themes[M.theme].name, "PURPLE") && DT_THEME_COUNT == 3); }
           DT_CFG_THEME = (uint8_t)sv; }
         dt_open_band(3); loop_once(); loop_once(); keyl("HOLD");
         sim_sd_present = 1; keyl("RESUME");
@@ -2841,8 +2870,13 @@ int main(int argc, char **argv) {
   printf("10. Settings\n");
   dt_go(V_MENU, M_SETTINGS); push(); expect_view(V_SETTINGS, 0); shot("settings");
   int saves = config_saves; push(); expect("theme changed and saved", DT_CFG_THEME == 1 && config_saves > saves);
+#ifdef DT_LITEVNA
+  push(); expect("the next theme is PHOSPHOR (stored 3)", DT_CFG_THEME == 3);
+  push(); expect("theme cycles back to PURPLE (stored 5)", DT_CFG_THEME == 5 && DT_THEME_IDX == 0);
+#else
   for (int i = 0; i < 4; i++) push();
   expect("theme cycles back", DT_CFG_THEME == 0);
+#endif
   jog(1); push(); expect("brightness 70 -> 75", config._brightness == 75 && brightness_set == 75);
   push(); push(); expect("brightness 100 -> 25 wraps", config._brightness == 25); push(); push(); push();
   jog(1); push(); expect("screen flipped", rotation == DT_ROT_PORTRAIT_ALT);
@@ -3293,7 +3327,7 @@ int main(int argc, char **argv) {
   printf("15. Soft keys in every theme\n");
   dt_select_band(5); dt_band = 5; dt_go(V_CHECK, 0); loop_once();
   for (int t = 0; t < DT_THEME_COUNT; t++) {
-    DT_CFG_THEME = t; dt_render();
+    DT_CFG_THEME = TH(t); dt_render();
     char n[24]; snprintf(n, sizeof n, "keys_theme%d", t); shot(n);
     expect("check screen fits", !dt_gfx_overflow());
   }
@@ -4467,8 +4501,8 @@ int main(int argc, char **argv) {
     expect(b, (U.ck_bad >> 11 & 1) && !(U.ck_bad & 0x1ff) && M.items[11].value_warn && !M.items[11].stars && M.note && strstr(M.note, "2m: the leads upset this"));
     dt_render(); expect("it fits", !dt_gfx_overflow()); shot("choke_jig_long");
     for (int th = 1; th < DT_THEME_COUNT; th++) {          // the four ratings in every theme
-      static const char *tn[] = {"", "choke_theme_night", "choke_theme_day", "choke_theme_phosphor", "choke_theme_cb", "choke_theme_purple1", "choke_theme_purple2", "choke_theme_purple3"};
-      DT_CFG_THEME = (DT_CFG_THEME & 0xF0) | th; dt_build_model(); dt_render(); expect("it fits", !dt_gfx_overflow()); shot(tn[th]);
+      static const char *tn[] = {"", "choke_theme_night", "choke_theme_phosphor", "choke_theme_x", "choke_theme_y", "choke_theme_purple1", "choke_theme_purple2", "choke_theme_purple3"};
+      DT_CFG_THEME = (DT_CFG_THEME & 0xF0) | TH(th); dt_build_model(); dt_render(); expect("it fits", !dt_gfx_overflow()); shot(tn[th]);
     }
     DT_CFG_THEME &= 0xF0; dt_build_model();
     attached = PART_NOISE; keyl("MEASURE"); dt_build_model();

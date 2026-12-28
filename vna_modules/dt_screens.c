@@ -18,6 +18,23 @@
 #define DT_BAD(red, warn_) warn_
 #endif
 const dt_theme_t dt_themes[DT_THEME_COUNT] = {
+#ifdef DT_LITEVNA
+  { "PURPLE",   // purple towards magenta (picked on the unit out of three)
+    DT_RGB(32,0,40), DT_RGB(64,8,72), DT_RGB(240,208,240), DT_RGB(248,244,248), DT_RGB(184,120,192),
+    DT_RGB(224,192,224), DT_RGB(144,40,152), DT_RGB(88,16,104), DT_RGB(208,48,240), DT_RGB(240,128,248),
+    DT_RGB(32,0,40), DT_RGB(48,224,128), DT_RGB(255,156,24), DT_RGB(240,128,248), DT_RGB(72,8,80),
+    DT_RGB(48,120,88), DT_RGB(255,80,64), DT_RGB(255,208,0) },
+  { "NIGHT",
+    DT_RGB(0,0,0),       DT_RGB(22,4,4),     DT_RGB(228,80,66),   DT_RGB(255,90,74),   DT_RGB(180,62,52),
+    DT_RGB(205,72,60),   DT_RGB(74,20,16),   DT_RGB(34,8,6),      DT_RGB(224,44,31),   DT_RGB(255,106,85),
+    DT_RGB(0,0,0),       DT_RGB(255,138,112),DT_RGB(255,106,85),  DT_RGB(255,90,74),   DT_RGB(20,3,2),
+    DT_RGB(150,44,34),   DT_BAD(DT_RGB(255,170,150), DT_RGB(255,106,85)), DT_RGB(255,106,85) },
+  { "PHOSPHOR",
+    DT_RGB(2,10,4),      DT_RGB(10,31,15),   DT_RGB(108,240,140), DT_RGB(184,255,200), DT_RGB(60,156,88),
+    DT_RGB(88,200,116),  DT_RGB(31,90,48),   DT_RGB(14,42,22),    DT_RGB(51,255,102),  DT_RGB(51,255,102),
+    DT_RGB(2,16,6),      DT_RGB(184,255,200),DT_RGB(51,255,102),  DT_RGB(51,255,102),  DT_RGB(6,24,11),
+    DT_RGB(39,116,61),   DT_BAD(DT_RGB(255,82,70), DT_RGB(51,255,102)),   DT_RGB(51,255,102) },
+#else
   { "DT",
     DT_RGB(0,0,0),       DT_RGB(26,26,26),   DT_RGB(232,232,232), DT_RGB(255,255,255), DT_RGB(140,140,140),
     DT_RGB(207,207,207), DT_RGB(90,90,90),   DT_RGB(38,38,38),    DT_RGB(255,208,0),   DT_RGB(255,208,0),
@@ -43,12 +60,6 @@ const dt_theme_t dt_themes[DT_THEME_COUNT] = {
     DT_RGB(207,211,216), DT_RGB(86,96,108),  DT_RGB(35,42,51),    DT_RGB(255,158,27),  DT_RGB(255,179,71),
     DT_RGB(0,0,0),       DT_RGB(77,163,255), DT_RGB(255,158,27),  DT_RGB(255,158,27),  DT_RGB(26,20,10),
     DT_RGB(44,92,140),   DT_BAD(DT_RGB(235,100,20), DT_RGB(255,158,27)),  DT_RGB(255,179,71) },
-#ifdef DT_LITEVNA
-  { "PURPLE",   // purple towards magenta (picked on the unit out of three)
-    DT_RGB(32,0,40), DT_RGB(64,8,72), DT_RGB(240,208,240), DT_RGB(248,244,248), DT_RGB(184,120,192),
-    DT_RGB(224,192,224), DT_RGB(144,40,152), DT_RGB(88,16,104), DT_RGB(208,48,240), DT_RGB(240,128,248),
-    DT_RGB(32,0,40), DT_RGB(48,224,128), DT_RGB(255,156,24), DT_RGB(240,128,248), DT_RGB(72,8,80),
-    DT_RGB(48,120,88), DT_RGB(255,80,64), DT_RGB(255,208,0) },
 #endif
 };
 
@@ -504,7 +515,9 @@ int dt_stars(float swr) {                               // by the SWR as shown, 
 static void rating(int x_right, int y, int s, int n) {
   int pitch = s + s / 2 - 1;                           // 14 px squares step 20, 9 px ones step 12
   int x = x_right - 4 * pitch - s;
-#if !defined(DT_V2) || defined(DT_LITEVNA)
+#ifdef DT_LITEVNA
+  dt_color_t on = T == &dt_themes[1] ? DT_RGB(255, 90, 74) : DT_RGB(255, 208, 0);   // Night (the second theme) is red; no Day theme on the LiteVNA
+#elif !defined(DT_V2)
   dt_color_t on = T == &dt_themes[2] ? DT_RGB(230, 165, 0) : T == &dt_themes[1] ? DT_RGB(255, 90, 74) : DT_RGB(255, 208, 0);
 #else                                                  // (the ports take Night's red with their next version)
   dt_color_t on = T == &dt_themes[2] ? DT_RGB(230, 165, 0) : DT_RGB(255, 208, 0);
@@ -610,13 +623,16 @@ static void build_list(const dt_model_t *m, int row_h) {
       //   CB Safe       blue, yellow, vermilion and purple, which stay apart for red-green color blindness
       if (it->value_warn >= 2 && it->value_warn != 9) {
         static const dt_color_t ck[DT_THEME_COUNT][4] = {     // [theme][good, okay, not effective, not rated]
+#ifdef DT_LITEVNA
+          { DT_RGB(46, 224, 127),  DT_RGB(255, 208, 0),  DT_RGB(255, 82, 70),  DT_RGB(255, 158, 27) },   // PURPLE
+          { DT_RGB(255, 138, 112), DT_RGB(200, 70, 58),  DT_RGB(150, 52, 43),  DT_RGB(255, 106, 85) },
+          { DT_RGB(46, 224, 127),  DT_RGB(255, 208, 0),  DT_RGB(255, 82, 70),  DT_RGB(255, 158, 27) },
+#else
           { DT_RGB(46, 224, 127),  DT_RGB(255, 208, 0),  DT_RGB(255, 82, 70),  DT_RGB(255, 158, 27) },
           { DT_RGB(255, 138, 112), DT_RGB(200, 70, 58),  DT_RGB(150, 52, 43),  DT_RGB(255, 106, 85) },
           { DT_RGB(11, 122, 59),   DT_RGB(170, 110, 0),  DT_RGB(196, 30, 30),  DT_RGB(184, 80, 0) },
           { DT_RGB(46, 224, 127),  DT_RGB(255, 208, 0),  DT_RGB(255, 82, 70),  DT_RGB(255, 158, 27) },
           { DT_RGB(77, 163, 255),  DT_RGB(240, 228, 66), DT_RGB(235, 100, 20), DT_RGB(214, 130, 180) },
-#ifdef DT_LITEVNA
-          { DT_RGB(46, 224, 127),  DT_RGB(255, 208, 0),  DT_RGB(255, 82, 70),  DT_RGB(255, 158, 27) },   // PURPLE
 #endif
         };
         int th = (int)(T - dt_themes);
@@ -1494,7 +1510,11 @@ static void build_about(const dt_model_t *m) {
   dt_text(48, 60, &dt_font_big, T->on_accent, DT_CENTER, "DT");
   dt_text(92, 42, &dt_font_title, T->strong, DT_LEFT, "DipStick");
 #ifdef DT_V2
+#ifdef DT_LITEVNA
+  dt_text(92, 73, &dt_font_small, T->accent_text, DT_LEFT, "Community built");    // the bold 11 px font was used for nothing else: 3 KB less
+#else
   dt_text(92, 73, &dt_font_smallb, T->accent_text, DT_LEFT, "Community built");    // for everyone who tests, reports and sends code
+#endif
 #else
   // The H4 draws nothing else in the bold small font, and the font is 3.2 KB: the regular one here
   // gives that room back (found by ukbodypilot, #225). The ports can follow at their next release.
@@ -2809,13 +2829,16 @@ int dt_chan_at(int x, int y) {
 
 static dt_color_t ch_color(float swr) {
   static const dt_color_t pal[DT_THEME_COUNT][3] = {          // [theme][good, okay, high]
+#ifdef DT_LITEVNA
+    { DT_RGB(46, 224, 127),  DT_RGB(255, 208, 0),  DT_RGB(255, 82, 70) },   // PURPLE
+    { DT_RGB(255, 138, 112), DT_RGB(200, 70, 58),  DT_RGB(150, 52, 43) },
+    { DT_RGB(46, 224, 127),  DT_RGB(255, 208, 0),  DT_RGB(255, 82, 70) },
+#else
     { DT_RGB(46, 224, 127),  DT_RGB(255, 208, 0),  DT_RGB(255, 82, 70) },
     { DT_RGB(255, 138, 112), DT_RGB(200, 70, 58),  DT_RGB(150, 52, 43) },
     { DT_RGB(11, 122, 59),   DT_RGB(170, 110, 0),  DT_RGB(196, 30, 30) },
     { DT_RGB(46, 224, 127),  DT_RGB(255, 208, 0),  DT_RGB(255, 82, 70) },
     { DT_RGB(77, 163, 255),  DT_RGB(240, 228, 66), DT_RGB(235, 100, 20) },
-#ifdef DT_LITEVNA
-    { DT_RGB(46, 224, 127),  DT_RGB(255, 208, 0),  DT_RGB(255, 82, 70) },   // PURPLE
 #endif
   };
   int th = (int)(T - dt_themes);

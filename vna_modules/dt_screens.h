@@ -41,7 +41,7 @@ typedef struct {
 } dt_theme_t;
 
 #ifdef DT_LITEVNA
-#define DT_THEME_COUNT 6                    // + PURPLE (LiteVNA 64); the other models keep their five
+#define DT_THEME_COUNT 3                    // LiteVNA 64: PURPLE, NIGHT, PHOSPHOR (the other models keep their five)
 #else
 #define DT_THEME_COUNT 5
 #endif
