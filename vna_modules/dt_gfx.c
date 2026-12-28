@@ -2,6 +2,7 @@
  * Dude Tested UI drawing layer, see dt_gfx.h
  * GPL v3 or later, same as NanoVNA-D.
  */
+#include <stdio.h>
 #include <string.h>
 #include "dt_gfx.h"
 
@@ -192,6 +193,9 @@ void dt_polyline(const int16_t *xy, int n, int thick, dt_color_t c) {
 }
 
 static const dt_glyph_t *glyph(const dt_font_t *f, uint8_t ch) {
+#ifdef DT_LITEVNA
+  if (ch >= DT_UML0 && ch <= DT_UML0 + 5) ch = (uint8_t)"aouAOU"[ch - DT_UML0];   // an umlaut: the letter, the two dots are drawn over it
+#endif
   if (ch < f->first || ch > f->last) ch = '?';
   if (ch < f->first || ch > f->last) return NULL;
   return &f->g[ch - f->first];
@@ -206,13 +210,102 @@ static int text_width_px(const dt_font_t *f, const char *s) {
   return w;
 }
 
+#ifdef DT_LITEVNA
+// The bold body font only holds the letters the English texts use. German text with a letter it lacks is set in the plain body font (same size).
+static const dt_font_t *dt_pick(const dt_font_t *f, const char *s) {
+  if (f != &dt_font_bodyb || !dt_lang) return f;
+  for (; *s; s++) { const dt_glyph_t *g = glyph(f, (uint8_t)*s); if (!g || (!g->adv && *s != ' ')) return &dt_font_body; }
+  return f;
+}
+#else
+#define dt_pick(f, s) (f)
+#endif
 // In layout pixels, rounded up, so anything laid out beside the text clears it
+#ifdef DT_LITEVNA
+int dt_text_width_raw(const dt_font_t *f, const char *s) {          // as it is, with no translation (for the pieces of a paragraph)
+  f = dt_pick(f, s);
+  return (text_width_px(f, s) * 2 + DT_SCALE2 - 1) / DT_SCALE2;
+}
+int dt_text_width(const dt_font_t *f, const char *s) { return dt_text_width_raw(f, dt_tr(s)); }
+#else
 int dt_text_width(const dt_font_t *f, const char *s) {
   return (text_width_px(f, s) * 2 + DT_SCALE2 - 1) / DT_SCALE2;
 }
+#endif
 
+#ifdef DT_LITEVNA
+// Language: German texts are looked up by the hash of the English text, so the English strings stay in the code
+// and a text with no entry just stays English. dt_lang 1 = German.
+uint8_t dt_lang;
+#include "dt_lang.inc"
+#ifdef DT_STR_LOG
+#include <stdio.h>
+static void dt_str_log(const char *s) {            // simulator only: every distinct text asked for, for the translation list
+  static uint32_t seen[20000]; static int n;
+  uint32_t h = 2166136261u; for (const char *t = s; *t; t++) { h ^= (uint8_t)*t; h *= 16777619u; }
+  for (int i = 0; i < n; i++) if (seen[i] == h) return;
+  if (n < 20000) seen[n++] = h;
+  FILE *f = fopen("/tmp/dt_strings.txt", "a");
+  if (!f) return;
+  for (const char *t = s; *t; t++) { if (*t == '\n') fputs("\\n", f); else fputc(*t, f); }
+  fputc('\n', f); fclose(f);
+}
+#endif
+static uint32_t dt_fnv(const char *s) { uint32_t h = 2166136261u; for (; *s; s++) { h ^= (uint8_t)*s; h *= 16777619u; } return h; }
+static const char *dt_find(uint32_t h) {
+  int lo = 0, hi = (int)DT_DE_N - 1;
+  while (lo <= hi) {
+    int m = (lo + hi) / 2;
+    if (dt_de_h[m] == h) return dt_de_s + dt_de_o[m];
+    if (dt_de_h[m] < h) lo = m + 1; else hi = m - 1;
+  }
+  return 0;
+}
+#ifdef DT_GFX_INSPECT
+int dt_lang_table_ok(void) {                        // simulator: sorted, no repeats, every offset inside the text
+  for (int i = 1; i < (int)DT_DE_N; i++) if (dt_de_h[i - 1] >= dt_de_h[i]) return 0;
+  for (int i = 0; i < (int)DT_DE_N; i++) if (dt_de_o[i] >= sizeof dt_de_s) return 0;
+  return dt_de_h[DT_DE_N - 1] != 0xFFFFFFFFu;
+}
+#endif
+const char *dt_tr(const char *s) {
+  if (!s || !*s) return s;
+  if (text_pool && s >= text_pool && s < text_pool + max_text) return s;      // a line cut out of a paragraph already
+#ifdef DT_STR_LOG
+  dt_str_log(s);
+#endif
+#ifdef DT_FORCE_DE
+  dt_lang = 1;                                        // simulator: whole run in German
+#endif
+  if (!dt_lang) return s;
+  const char *r = dt_find(dt_fnv(s));
+#ifdef DT_STR_LOG
+  if (!r) { FILE *mf = fopen("/tmp/dt_miss.txt", "a"); if (mf) { fputs(s, mf); fputc('\n', mf); fclose(mf); } }
+#endif
+  return r ? r : s;
+}
+const char *dt_tr_key(const char *s) {              // a key label: its own entry first (OPEN the band, not the OPEN standard)
+  if (!s || !*s || !dt_lang) return s;
+  const char *r = dt_find(dt_fnv(s) ^ DT_KEYSALT);
+  return r ? r : dt_tr(s);
+}
+#endif
+
+#ifdef DT_LITEVNA
+void dt_text_raw(int x, int y, const dt_font_t *f, dt_color_t c, int align, const char *s);
+void dt_text(int x, int y, const dt_font_t *f, dt_color_t c, int align, const char *s) { dt_text_raw(x, y, f, c, align, dt_tr(s)); }
+void dt_text_raw(int x, int y, const dt_font_t *f, dt_color_t c, int align, const char *s) {
+#else
 void dt_text(int x, int y, const dt_font_t *f, dt_color_t c, int align, const char *s) {
+#endif
   if (!s || !*s) return;
+  f = dt_pick(f, s);
+#if defined(DT_GFX_INSPECT) && defined(DT_LITEVNA)
+  for (const char *t = s; *t; t++) {                  // simulator: a letter this font does not hold would be drawn as nothing
+    const dt_glyph_t *g = glyph(f, (uint8_t)*t);
+    if (!g || (!g->adv && *t != ' ')) { printf("  MISSING-GLYPH 0x%02x in \"%s\" (font h%d)\n", (uint8_t)*t, s, f->height); break; }
+  }
+#endif
   int w = text_width_px(f, s);
   x = DT_PX(x);
   if (align == DT_CENTER) x -= w / 2;
@@ -311,6 +404,12 @@ static void draw_text(const dt_prim_t *p) {
     const dt_glyph_t *g = glyph(p->u.t.f, (uint8_t)*s);
     if (!g) continue;
     draw_glyph(x + g->xo, p->y + g->yo, p->u.t.f, g, p->c);
+#ifdef DT_LITEVNA
+    if ((uint8_t)*s >= DT_UML0 && (uint8_t)*s <= DT_UML0 + 5) {              // the two dots of an umlaut
+      int sz = DT_UML_SZ(p->u.t.f), cx = x + g->xo + g->w / 2, top = p->y + g->yo - sz - 1;
+      for (int r = 0; r < sz; r++) for (int k = 0; k < sz; k++) { blend(cx - 1 - sz + k, top + r, p->c, 15); blend(cx + 1 + k, top + r, p->c, 15); }
+    }
+#endif
     x += g->adv;
   }
 }
@@ -326,6 +425,9 @@ int dt_gfx_inspect(int i, int *x, int *y, int *w, int *h, const char **s) {
     for (const char *t = p->u.t.s; *t; t++) {
       const dt_glyph_t *g = glyph(p->u.t.f, (uint8_t)*t);
       if (!g) continue;
+#ifdef DT_LITEVNA
+      if ((uint8_t)*t >= DT_UML0 && (uint8_t)*t <= DT_UML0 + 5 && p->y + g->yo - DT_UML_SZ(p->u.t.f) - 1 < y0) y0 = p->y + g->yo - DT_UML_SZ(p->u.t.f) - 1;
+#endif
       if (g->w && g->h) {
         if (pen + g->xo < x0) x0 = pen + g->xo;
         if (pen + g->xo + g->w > x1) x1 = pen + g->xo + g->w;

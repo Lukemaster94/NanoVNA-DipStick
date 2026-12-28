@@ -86,6 +86,8 @@ enum { DT_CHART_SWR = 0, DT_CHART_SMITH, DT_CHART_RX, DT_CHART_COUNT,
 
 #ifdef DT_PORT_EXT
 #define DT_LIST_MAX   14     // LiteVNA 64: Settings has the port extension, Export and Averaging rows too
+#elif defined(DT_LITEVNA)
+#define DT_LIST_MAX   13     // Settings, without the port extension
 #else
 #define DT_LIST_MAX   12
 #endif

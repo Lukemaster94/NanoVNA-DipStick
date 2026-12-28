@@ -84,6 +84,23 @@ void dt_text(int x, int y, const dt_font_t *f, dt_color_t c, int align, const ch
 int  dt_text_width(const dt_font_t *f, const char *s);
 // Copy a string into the frame's text pool (for strings built on the stack)
 const char *dt_strdup(const char *s);
+#ifdef DT_LITEVNA
+// Language (LiteVNA 64): 0 English, 1 German. dt_tr() gives the German text for an English one, or the same text.
+extern uint8_t dt_lang;
+const char *dt_tr(const char *s);
+const char *dt_tr_key(const char *s);
+void dt_text_raw(int x, int y, const dt_font_t *f, dt_color_t c, int align, const char *s);
+#define DT_KEYSALT 0x5bd1e995u
+int dt_text_width_raw(const dt_font_t *f, const char *s);
+// ä ö ü Ä Ö Ü: one byte each; the font has no such letters, the letter is drawn with two dots over it
+#define DT_UML0 0x90
+#define DT_UML_SZ(f) ((f)->height >= 30 ? 4 : (f)->height >= 22 ? 3 : 2)
+#else
+#define dt_tr(s) (s)
+#define dt_tr_key(s) (s)
+#define dt_text_raw dt_text
+#define dt_text_width_raw dt_text_width
+#endif
 
 // Render layout rows [y0, y1) through a pixel buffer of buf_pixels pixels.
 // flush() receives each finished band, DT_DW real pixels wide, y and h in real pixels:

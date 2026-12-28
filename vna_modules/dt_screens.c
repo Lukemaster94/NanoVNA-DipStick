@@ -332,7 +332,7 @@ static void key_geometry_equal(const dt_model_t *m, int pos, int *x, int *w) {
 static int key_label_w(const dt_model_t *m, int k) {
   const char *s = m->keys[k];
   if (s[0] == DT_KEY_DOWN[0] || s[0] == DT_KEY_UP[0]) return 18;
-  return dt_text_width(&dt_font_bodyb, s);
+  return dt_text_width_raw(&dt_font_bodyb, dt_tr_key(s));
 }
 
 static void key_geometry(const dt_model_t *m, int pos, int *x, int *w) {
@@ -388,7 +388,7 @@ static void soft_keys(const dt_model_t *m) {
     dt_color_t c = main ? T->on_accent : T->accent_text;
     if (m->keys[k][0] == DT_KEY_DOWN[0])    tri_down(x + w / 2, DT_KEYS_Y + DT_KEYS_H / 2, 9, c);
     else if (m->keys[k][0] == DT_KEY_UP[0]) tri_up(x + w / 2, DT_KEYS_Y + DT_KEYS_H / 2, 9, c);
-    else dt_text(x + w / 2, DT_KEYS_Y + 11 + (DT_KEYS_H - 36) / 2, &dt_font_bodyb, c, DT_CENTER, m->keys[k]);
+    else dt_text_raw(x + w / 2, DT_KEYS_Y + 11 + (DT_KEYS_H - 36) / 2, &dt_font_bodyb, c, DT_CENTER, dt_tr_key(m->keys[k]));
   }
 }
 
@@ -417,6 +417,9 @@ static void highlight(int y, int h, dt_color_t bar) {
 
 // Word-wrapped text, returns the height used
 static int wrap(int x, int y, int w, const dt_font_t *f, dt_color_t c, const char *s, int line_h) {
+#ifdef DT_LITEVNA
+  s = dt_tr(s);
+#endif
   char line[64];
   int lines = 0;
   while (*s) {
@@ -424,14 +427,14 @@ static int wrap(int x, int y, int w, const dt_font_t *f, dt_color_t c, const cha
     while (s[len] && len < 63) {
       if (s[len] == ' ') {
         memcpy(line, s, len); line[len] = 0;
-        if (dt_text_width(f, line) > w) break;
+        if (dt_text_width_raw(f, line) > w) break;
         fit = len;
       }
       len++;
     }
     if (!s[len]) {                                   // rest of the string
       memcpy(line, s, len); line[len] = 0;
-      if (dt_text_width(f, line) <= w || !fit) fit = len;
+      if (dt_text_width_raw(f, line) <= w || !fit) fit = len;
     }
     if (!fit) fit = len;
     memcpy(line, s, fit); line[fit] = 0;
@@ -450,6 +453,9 @@ static int wrap(int x, int y, int w, const dt_font_t *f, dt_color_t c, const cha
 
 // Number of lines wrap() would use
 static int wrap_lines(int w, const dt_font_t *f, const char *s) {
+#ifdef DT_LITEVNA
+  s = dt_tr(s);
+#endif
   char line[64];
   int lines = 0;
   while (*s) {
@@ -457,14 +463,14 @@ static int wrap_lines(int w, const dt_font_t *f, const char *s) {
     while (s[len] && len < 63) {
       if (s[len] == ' ') {
         memcpy(line, s, len); line[len] = 0;
-        if (dt_text_width(f, line) > w) break;
+        if (dt_text_width_raw(f, line) > w) break;
         fit = len;
       }
       len++;
     }
     if (!s[len]) {
       memcpy(line, s, len); line[len] = 0;
-      if (dt_text_width(f, line) <= w || !fit) fit = len;
+      if (dt_text_width_raw(f, line) <= w || !fit) fit = len;
     }
     if (!fit) fit = len;
     lines++;
@@ -805,7 +811,7 @@ static void build_check(const dt_model_t *m) {
 #ifdef DT_LITEVNA
     if (!DT_ROUGH(m) && ts >= 1.0f && ts < 99.0f) {   // what the SWR means for the power: the rest goes back into the cable
       float g = (ts - 1.0f) / (ts + 1.0f);
-      cat(dt_fmt_uint(b2, (uint32_t)((1.0f - g * g) * 100.0f)), " % reaches the antenna");   // rounded down: 100 only for a perfect match
+      cat(dt_fmt_uint(b2, (uint32_t)((1.0f - g * g) * 100.0f)), dt_tr(" % reaches the antenna"));   // rounded down: 100 only for a perfect match
       dt_text(14, y + 71, &dt_font_body, T->text, DT_LEFT, dt_strdup(b2));
     }
 #endif
@@ -824,9 +830,9 @@ static void build_check(const dt_model_t *m) {
   dt_color_t bc = T->text;
   if (ok) {
     char *p = m->swr < 9.995f ? dt_fmt_fixed(b1, m->swr, 2) : cat(b1, "HI");
-    if (m->flags & DTM_DIP_BELOW)      { cat(p, " at low edge");  bc = T->warn; }
-    else if (m->flags & DTM_DIP_ABOVE) { cat(p, " at high edge"); bc = T->warn; }
-    else { p = cat(p, " at "); dt_fmt_freq(p, m->f_dip); }
+    if (m->flags & DTM_DIP_BELOW)      { cat(p, dt_tr(" at low edge"));  bc = T->warn; }
+    else if (m->flags & DTM_DIP_ABOVE) { cat(p, dt_tr(" at high edge")); bc = T->warn; }
+    else { p = cat(p, dt_tr(" at ")); dt_fmt_freq(p, m->f_dip); }
   }
   row(y, rh, "BEST SWR", ok ? dt_strdup(b1) : "-", bc); y += rh;
   if (ok) {
@@ -846,7 +852,7 @@ static void build_check(const dt_model_t *m) {
 #ifdef DT_LITEVNA
   if (ok && m->ref_curve) {                        // COMPARE: the saved result's best, in the place of the band edges
     char *p = m->ref_best < 9.995f ? dt_fmt_fixed(b1, m->ref_best, 2) : cat(b1, "HI");
-    p = cat(p, " at "); dt_fmt_freq(p, m->ref_f_dip);
+    p = cat(p, dt_tr(" at ")); dt_fmt_freq(p, m->ref_f_dip);
     row(y, rh, "SAVED BEST", dt_strdup(b1), T->muted);
   } else
 #endif
@@ -927,7 +933,7 @@ static void build_check(const dt_model_t *m) {
 #endif
     } else if (dir) {
       dt_hz_t diff = m->f_dip > m->target ? m->f_dip - m->target : m->target - m->f_dip;
-      char *p = cat(b2, "dip is "); dt_fmt_freq(p, diff);
+      char *p = cat(b2, dt_tr("dip is ")); dt_fmt_freq(p, diff);
 #ifdef DT_LITEVNA
       dt_text(DT_W - 14, y + 3, &dt_font_body, T->muted, DT_RIGHT, dt_strdup(b2));
       dt_text(DT_W - 14, y + 20, &dt_font_body, T->muted, DT_RIGHT, dir < 0 ? "below target" : "above target");
@@ -2255,7 +2261,7 @@ static void build_filter(const dt_model_t *m) {
     dt_fmt_freq(b1, m->fl_hi - m->fl_lo);
     row(y, rh, "WIDTH AT 3 dB", dt_strdup(b1), T->text); y += rh;
     if (m->fl_type == DTM_FILT_NOTCH) {
-      p = fmt_db(b1, m->fl_peak, false); p = cat(p, " at "); dt_fmt_freq(p, m->fl_f);
+      p = fmt_db(b1, m->fl_peak, false); p = cat(p, dt_tr(" at ")); dt_fmt_freq(p, m->fl_f);
       row(y, rh, "DEEPEST", dt_strdup(b1), T->text); y += rh;
     } else {
       dt_fmt_freq(b1, m->fl_lo / 2 + m->fl_hi / 2);
@@ -2587,8 +2593,13 @@ static void build_help(const dt_model_t *m) {
     }
     memcpy(para, s, n); para[n] = 0;
     bool head = para[0] == '#';                       // "#TITLE" lines are headings
+#ifdef DT_LITEVNA
+    if (head) dt_text(18, y, &dt_font_bodyb, T->accent_text, DT_LEFT, dt_strdup(dt_tr(para + 1))), y += 22;
+    else y += wrap(18, y, DT_W - 36, &dt_font_body, T->para, dt_tr(para), 18) + 10;   // the paragraph in German if there is one: it can be longer than para
+#else
     if (head) dt_text(18, y, &dt_font_bodyb, T->accent_text, DT_LEFT, dt_strdup(para + 1)), y += 22;
     else y += wrap(18, y, DT_W - 36, &dt_font_body, T->para, dt_strdup(para), 18) + 10;
+#endif
     s += n;
     while (*s == ' ') s++;
     if (*s == '\n') s++;

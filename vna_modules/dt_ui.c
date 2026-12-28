@@ -36,6 +36,9 @@ void lcd_set_flip(bool flip);
 #define DT_FLAG_METRES   0x20      // Cable Check in metres (default feet)
 #define DT_FLAG_VF_CUSTOM 0x40     // Cable Check uses a typed velocity factor, not a coax in the list
 #define DT_FLAG_VF_B4    0x80      // custom VF hundredths, bit 4
+#ifdef DT_LITEVNA
+#define DT_FLAG_LANG     0x10      // German texts (LiteVNA only)
+#endif
 // Custom velocity factor is 0.00-0.99 (two digits). The config has no spare byte, so the
 // hundredths are split across bits that the other settings do not use:
 //   bits 0-3  theme high nibble (that nibble is the coax index when custom is off)
@@ -199,9 +202,9 @@ enum { S_THEME, S_JOG, S_TOUCH, S_REF, S_ITU, S_ABOUT, S_COUNT, S_BRIGHT = S_COU
 // Cal sets (DT_CAL_SETS, defined at the top): one row for the SD card's calibration sets and the
 // old backup in place of the two rows Back up to SD / Restore from SD.
 #ifdef DT_PORT_EXT
-enum { S_THEME, S_BRIGHT, S_SCREEN, S_JOG, S_TOUCH, S_REF, S_ITU, S_AVG, S_EXT, S_SETS, S_DFU, S_ABOUT, S_COUNT, S_GEN = S_COUNT };
+enum { S_THEME, S_BRIGHT, S_SCREEN, S_JOG, S_LANG, S_TOUCH, S_REF, S_ITU, S_AVG, S_EXT, S_SETS, S_DFU, S_ABOUT, S_COUNT, S_GEN = S_COUNT };
 #else
-enum { S_THEME, S_BRIGHT, S_SCREEN, S_JOG, S_TOUCH, S_REF, S_ITU, S_AVG, S_SETS, S_DFU, S_ABOUT, S_COUNT, S_GEN = S_COUNT };
+enum { S_THEME, S_BRIGHT, S_SCREEN, S_JOG, S_LANG, S_TOUCH, S_REF, S_ITU, S_AVG, S_SETS, S_DFU, S_ABOUT, S_COUNT, S_GEN = S_COUNT };
 #endif
 #elif defined(DT_V2)
 // V2_2: no dimmable backlight, no SD card, no H4 generator chip: those entries
@@ -704,6 +707,9 @@ static void dt_set_keys(const char *a, const char *b, const char *c, const char 
 }
 
 static void dt_apply_rotation(void) {
+#ifdef DT_LITEVNA
+  dt_lang = (DT_CFG_FLAGS & DT_FLAG_LANG) ? 1 : 0;       // the language rides along: same places as the rotation (start, restore)
+#endif
   lcd_set_rotation((DT_CFG_FLAGS & DT_FLAG_ROT_ALT) ? DT_ROT_PORTRAIT_ALT : DT_ROT_PORTRAIT);
 }
 
@@ -2271,6 +2277,9 @@ static void dt_build_model(void) {
     M.items[S_SCREEN].label = "Screen";             M.items[S_SCREEN].value = (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) ? "Flipped" : "Ports on top";
 #endif
     M.items[S_JOG].label = "Jog direction";         M.items[S_JOG].value = (DT_CFG_FLAGS & DT_FLAG_JOG_REV) ? "Reversed" : "Normal";
+#ifdef DT_LITEVNA
+    M.items[S_LANG].label = "Language";             M.items[S_LANG].value = (DT_CFG_FLAGS & DT_FLAG_LANG) ? "Deutsch" : "English";
+#endif
 #ifdef DT_FV2
     M.items[S_TOUCH].label = "Touch calibration";   M.items[S_TOUCH].value = "3 crosses";
 #else
@@ -5857,6 +5866,9 @@ static void dt_select(void) {
                      break;
       case S_SCREEN: DT_CFG_FLAGS ^= DT_FLAG_ROT_ALT; dt_apply_rotation(); break;
       case S_JOG:    DT_CFG_FLAGS ^= DT_FLAG_JOG_REV; break;
+#ifdef DT_LITEVNA
+      case S_LANG:   DT_CFG_FLAGS ^= DT_FLAG_LANG; dt_lang = (DT_CFG_FLAGS & DT_FLAG_LANG) ? 1 : 0; break;
+#endif
       case S_TOUCH:  dt_touch_calibrate(); break;
       case S_REF:    DT_CFG_FLAGS ^= DT_FLAG_Z75; break;
 #ifdef DT_PORT_EXT
