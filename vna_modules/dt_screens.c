@@ -155,7 +155,7 @@ static const char *status_title_short(const char *t) {
   static const char *const from[] = {"ANTENNA CHECK", "R + jX CHART", "SMITH CHART", "SWR CHART", "MULTI-BAND SCAN", "NAME THIS RESULT", "COIL / CAPACITOR", "PORT EXTENSION", "CUSTOM RANGE", "SAVED RESULTS", "FILTER CHECK", "CHOKE CHECK"};
   static const char *const to[]   = {"CHECK", "R + jX", "SMITH", "SWR", "SCAN", "NAME", "COIL / CAP", "EXTENSION", "RANGE", "SAVED", "FILTER", "CHOKE"};
   for (unsigned i = 0; i < sizeof from / sizeof from[0]; i++) if (!strcmp(t, from[i])) return to[i];
-  if (!strncmp(t, "COMPARE", 7)) return "COMPARE";
+  { const char *c = dt_tr("COMPARE"); if (!strncmp(t, "COMPARE", 7) || !strncmp(t, c, strlen(c))) return c; }
   return t;
 }
 static void status_bar(const dt_model_t *m) {

@@ -1252,15 +1252,15 @@ static int dt_sim_litevna(void) {
     expect("it opens its screen and has rated rows", U.view == V_FIT && U.fit_n > 0);
     int svc = 0, sorted = 1;
     for (int i = 0; i < U.fit_n; i++) if (U.fit_b[i] & 0x80) svc++;
-    for (int i = svc + 1; i < U.fit_n; i++) if (U.multi_swr[i] < U.multi_swr[i - 1]) sorted = 0;
+    for (int i = svc + 1; i < U.fit_n; i++) if (U.fit_s[i] < U.fit_s[i - 1]) sorted = 0;
     expect("the services of Europe come first (six)", svc == 7 && (U.fit_b[0] & 0x80) && !(U.fit_b[svc] & 0x80));
     expect("the bands follow, best first", sorted);
-    expect("a band without a calibration would be counted, not rated (all are calibrated here)", M.n_items == U.fit_n + (U.fit_nocal ? 1 : 0) && (!U.fit_nocal || !strcmp(M.items[M.n_items - 1].value, "CALIBRATE")));
+    expect("every row of the list is there to reach (nine on the screen, the rest by jog or PAGE)", M.n_items == (U.fit_n + (U.fit_nocal ? 1 : 0) < 9 ? U.fit_n + (U.fit_nocal ? 1 : 0) : 9));
     expect("every row names a word and an SWR", M.items[0].value && (strstr(M.items[0].value, "GREAT") || strstr(M.items[0].value, "GOOD") || strstr(M.items[0].value, "FAIR") || strstr(M.items[0].value, "POOR")));
     dt_render(); expect("it fits", !dt_gfx_overflow()); shot("lv_fit");
     U.sel = (uint8_t)svc; dt_select();
     expect("a band row opens Antenna Check or its calibration", U.view != V_FIT);
-    dt_fit_open(); U.fit_nocal = 3; dt_build_model();
+    dt_fit_open(); U.fit_nocal = 3; U.sel = (uint8_t)(U.fit_n); dt_build_model();
     expect("the not-rated line reads 3 bands not rated and fits", !strcmp(M.items[M.n_items - 1].label, "3 bands not rated"));
     dt_render(); expect("...also then", !dt_gfx_overflow()); shot("lv_fit_nocal");
     U.sel = U.fit_n; dt_select(); expect("the not-rated row leads to Calibrate", U.view == V_CAL_SETUP && U.cal_ret);
@@ -1308,7 +1308,7 @@ static int dt_sim_litevna(void) {
     expect("it sits in the middle of the range", U.res_f[0] > getFrequency(sweep_points / 3) && U.res_f[0] < getFrequency(sweep_points * 2 / 3));
     expect("the row names the band, the frequency, R and SWR", M.n_items == 1 && !strncmp(M.items[0].label, dt_bands[5].name, strlen(dt_bands[5].name)) && strstr(M.items[0].label, "14.17") && strstr(M.items[0].value, "R 20") && strstr(M.items[0].value, "SWR 2.5"));
     dt_resl_find(5); expect("the same hit from an overlapping band is listed once", U.res_n == 1 && U.res_tot == 1);
-    for (int i = 0; i < 20; i++) dt_resl_add(7, 1000000 * (uint32_t)(i + 2) + 123456u, 30.0f, 1.2f + 0.1f * (float)i);
+    for (int i = 0; i < 20; i++) dt_resl_add(7, 1000000 * (uint32_t)(i + 2) + 123456u, 30.0f, 1.2f + 0.1f * (float)i, 500);
     dt_build_model();
     expect("a full list keeps 14 rows and counts all of them", U.res_n == DT_LIST_MAX && U.res_tot == 21 && strstr(M.note, "best of 21"));
     dt_render(); expect("the full list fits", !dt_gfx_overflow()); shot("lv_res_full");
@@ -1317,6 +1317,18 @@ static int dt_sim_litevna(void) {
     U.sel = 0; dt_select();
     expect("a tap opens Antenna Check", U.view == V_CHECK);
     dt_go(V_RES, 0); keyl("BACK"); expect("BACK goes to Advanced", U.view == V_ADV && U.sel == A_RES);
+    // a wide antenna on a high band: a clear SWR dip of 1.7, the reactance stays on one side (no sign change): the dip is listed
+    for (int k = 0; k < sweep_points; k++) {
+      float d = ((float)k - (float)sweep_points / 2) / ((float)sweep_points / 6), gm = 0.26f + 0.5f * (1.0f - expf(-d * d / 2));   // |gamma| 0.76 .. 0.26
+      float complex g = gm * cexpf(-0.5f * I);
+      measured[0][k][0] = crealf(g); measured[0][k][1] = cimagf(g);
+    }
+    U.res_n = 0; U.res_tot = 0; dt_resl_find(5);
+    expect("an SWR dip of 1.7 with no reactance crossing is listed", U.res_n == 1 && U.res_swr[0] < 2.0f && U.res_swr[0] > 1.5f);
+    dt_go(V_RES, 0); dt_build_model(); expect("...marked Dip, not as a resonance", M.n_items == 1 && !strncmp(M.items[0].value, "Dip", 3)); dt_render(); expect("...and fits", !dt_gfx_overflow()); shot("lv_res_dip");
+    for (int k = 0; k < sweep_points; k++) { float complex g = (0.6f + 0.2f * (float)k / (float)sweep_points) * cexpf(-0.5f * I); measured[0][k][0] = crealf(g); measured[0][k][1] = cimagf(g); }
+    U.res_n = 0; U.res_tot = 0; dt_resl_find(5);
+    expect("a poor match (SWR over 2) with no crossing is not listed", U.res_n == 0);
     // the calibration check
     dt_select_band(5); dt_band = 5; dt_go(V_CHECK, 0); loop_once();
     cal_status |= CALSTAT_APPLY;
@@ -1435,15 +1447,26 @@ static int dt_sim_litevna(void) {
   printf("L5l. Scan Bands (one list for the band scan and Which Bands Fit?), Advanced in groups, clearer cable names, Favourites first\n");
   { lv_cal(0); lv_cal(1); lv_cal(2);
     dt_go(V_MENU, M_MULTI); dt_select(); dt_build_model();
-    expect("Scan Bands opens one list with the services and the bands", U.view == V_FIT && !U.fit_grp && !strcmp(M.title, "SCAN BANDS") && U.fit_n > 8);
-    expect("...keys MENU, SCAN, GROUP, OPEN", !strcmp(M.keys[0], "MENU") && !strcmp(M.keys[1], "SCAN") && !strcmp(M.keys[2], "GROUP") && !strcmp(M.keys[3], "OPEN"));
+    expect("Scan Bands opens one list with the services and the bands", U.view == V_FIT && !U.fit_grp && !strcmp(M.title, "SCAN: ALL") && U.fit_n > 8);
+    expect("...keys MENU, SCAN, GROUP, PAGE, OPEN (more rows than the screen holds)", U.fit_n > 9 && !strcmp(M.keys[0], "MENU") && !strcmp(M.keys[1], "SCAN") && !strcmp(M.keys[2], "GROUP") && !strcmp(M.keys[3], "PAGE") && !strcmp(M.keys[4], "OPEN"));
+    { int total = U.fit_n + (U.fit_nocal ? 1 : 0), seen[64] = {0};
+      expect("...the note says which rows are shown", M.note && strstr(M.note, "1-9 of ") && strstr(M.note, "PAGE"));
+      for (int s = 0; s < total + 1; s++) { dt_build_model(); for (int i = 0; i < M.n_items; i++) seen[U.fit_top + i] = 1; jog(1); }   // the jog walks the whole list
+      { int all = 1; for (int i = 0; i < total; i++) if (!seen[i]) all = 0; expect("...the jog reaches every row", all); }
+      dt_go(V_FIT, 0); U.sel = 0; U.fit_top = 0; dt_build_model();
+      keyl("PAGE"); dt_build_model(); expect("PAGE shows the next nine and selects the first of them", U.fit_top == 9 && U.sel == 9 && M.sel == 0);
+      { int pages = 1; while (U.fit_top && pages < 10) { keyl("PAGE"); dt_build_model(); pages++; } expect("...and comes round to the first rows again", U.fit_top == 0 && pages >= 2); }
+      keyl("PAGE"); dt_build_model(); dt_render(); expect("...a scrolled page fits", !dt_gfx_overflow()); shot("lv_scan_page2");
+      { int rh = dt_list_rows_h(&M, DT_LIST_ROW_H); uint8_t b9 = U.fit_b[9]; tap(160, DT_STATUS_H + 2 * rh + rh / 2);   // the third row of page two is row 11
+        expect("a tap on a row of page two opens that row (not the same row of page one)", U.view != V_FIT && (U.fit_b[11] & 0x80 ? 1 : (U.view == V_CHECK || U.view == V_CAL_SETUP)) && b9 == U.fit_b[9]); }
+      dt_go(V_MENU, M_MULTI); dt_select(); dt_build_model(); }
     dt_render(); expect("...fits", !dt_gfx_overflow()); shot("lv_scan_all");
     keyl("GROUP"); dt_build_model();
     expect("GROUP: the first group only, bands in list order, no services", U.view == V_FIT && U.fit_grp == 1 && !strncmp(M.title, "SCAN: ", 6));
     { int ok = 1, svc = 0; for (int i = 0; i < U.fit_n; i++) { if (U.fit_b[i] & 0x80) svc++; if (i && U.fit_b[i] < U.fit_b[i - 1]) ok = 0; if (U.fit_b[i] < dt_groups[0].first || U.fit_b[i] >= dt_groups[0].first + dt_groups[0].count) ok = 0; }
       expect("...every row from that group, in order", ok && !svc && U.fit_n > 0); }
     dt_render(); expect("...fits", !dt_gfx_overflow()); shot("lv_scan_group");
-    for (int g = 1; g <= DT_GROUPS; g++) keyl("GROUP");
+    for (int g = 1; g <= DT_GROUPS; g++) { keyl("GROUP"); dt_build_model(); dt_render(); expect("...every group fits, the title says which", !dt_gfx_overflow() && !strncmp(M.title, "SCAN: ", 6) && strlen(M.title) > 7); { char nm[24]; snprintf(nm, sizeof nm, "lv_scan_g%d", g); shot(nm); } expect("...and none of them is empty (RC / FPV too)", U.fit_n > 0); }
     expect("GROUP goes round: all again", U.view == V_FIT && U.fit_grp == 0);
     dt_go(V_MENU, 0); dt_build_model(); expect("the menu shows the group or all", M.items[M_MULTI].value && !strcmp(M.items[M_MULTI].value, "all"));
     dt_go(V_FIT, 0); U.fit_grp = 1; U.fit_nocal = 0; dt_go(V_MENU, M_MULTI); dt_build_model(); expect("...and the group when one is set", !strcmp(M.items[M_MULTI].value, dt_groups[0].name)); U.fit_grp = 0;
