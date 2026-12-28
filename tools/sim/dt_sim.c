@@ -1329,6 +1329,14 @@ static int dt_sim_litevna(void) {
     for (int k = 0; k < sweep_points; k++) { float complex g = (0.6f + 0.2f * (float)k / (float)sweep_points) * cexpf(-0.5f * I); measured[0][k][0] = crealf(g); measured[0][k][1] = cimagf(g); }
     U.res_n = 0; U.res_tot = 0; dt_resl_find(5);
     expect("a poor match (SWR over 2) with no crossing is not listed", U.res_n == 0);
+    { int b6 = DT_BAND_MW_FIRST + 2; freq_t lo = dt_band_lo(b6); int slot = dt_band_cal_slot(b6);
+      expect("the band at 5.65 GHz is 6cm", !strcmp(dt_bands[b6].name, "6cm") && slot >= 0);
+      dt_res_lo(b6, &lo, &slot);
+      expect("6cm is scanned from 5.15 GHz when the calibration covers that", lo == 5150000000ULL && slot >= 0 && get_properties(slot)->_cal_frequency0 <= 5150000000ULL);
+      properties_t *pp = (properties_t *)get_properties(slot); freq_t f0 = pp->_cal_frequency0; pp->_cal_frequency0 = 5600000000ULL;   // a calibration that starts inside the WLAN range
+      lo = dt_band_lo(b6); slot = dt_band_cal_slot(b6); dt_res_lo(b6, &lo, &slot);
+      expect("...and from the band's own start when it does not (never an uncalibrated reading)", lo == dt_band_lo(b6) && slot >= 0 && get_properties(slot)->_cal_frequency0 <= lo);
+      pp->_cal_frequency0 = f0; }
     // the calibration check
     dt_select_band(5); dt_band = 5; dt_go(V_CHECK, 0); loop_once();
     cal_status |= CALSTAT_APPLY;

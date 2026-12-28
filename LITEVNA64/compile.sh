@@ -41,7 +41,7 @@ for f in ff ffunicode; do                 # FatFs, for the microSD slot (sd.c)
   ${CROSS}gcc $DTS -Wno-sign-compare -Wno-implicit-fallthrough -Wno-cast-function-type -c ../FatFs/$f.c -o build/$f.o; OBJS="$OBJS build/$f.o"
 done
 for f in dt_screens dt_gfx dt_fonts; do
-  FL="$DT"; case $f in dt_screens|dt_fonts) FL="$DTS";; esac
+  FL="$DT"; case $f in dt_screens|dt_fonts|dt_gfx) FL="$DTS";; esac   # dt_gfx -Os since max45: 2.6 KB smaller, drawing only (the reading is in vna.c, board.c, lcd.c)
   ${CROSS}gcc $FL -c ../vna_modules/$f.c -o build/$f.o; OBJS="$OBJS build/$f.o"
 done
 ${CROSS}gcc $CPU -T $LD -nostartfiles -Wl,--gc-sections -Wl,-Map=$OUT.map -specs=nano.specs -specs=nosys.specs -o $OUT.elf $OBJS -lm

@@ -4109,6 +4109,16 @@ static void dt_resl_add(uint8_t b, freq_t f, float r, float sw, int tol) {
   } else U.res_n++;
   U.res_f[n] = f; U.res_b[n] = b; U.res_r[n] = (uint16_t)((uint16_t)(r + 0.5f) | (tol == 50 ? 0x8000 : 0)); U.res_swr[n] = sw;   // r bit 15: a dip of the SWR, no resonance
 }
+// 6cm (5.65-5.85 GHz) is scanned from 5.15 GHz, the start of the 5 GHz WLAN range, where such antennas resonate. Only when a
+// calibration covers all of that (it then is the one measured with); otherwise the band as it is, never an uncalibrated reading.
+static void dt_res_lo(int b, freq_t *lo, int *slot) {
+#ifdef DT_BAND_MW_FIRST
+  if (b == DT_BAND_MW_FIRST + 2 && *lo > 5150000000ULL) {
+    int sw = dt_cal_slot_for(5150000000ULL, dt_band_hi(b));
+    if (sw >= 0) { *lo = 5150000000ULL; *slot = sw; }
+  }
+#endif
+}
 static void dt_resl_find(uint8_t b) {
   for (int k = 0; k + 1 < sweep_points; k++) {
     float x0 = reactance(k, measured[0][k]), x1 = reactance(k + 1, measured[0][k + 1]);
@@ -4149,9 +4159,8 @@ static void dt_res_scan(void) {
     dt_render();
     if (slot != loaded) { load_properties(slot); loaded = slot; }
     { freq_t lo = dt_band_lo(b);
-#ifdef DT_BAND_MW_FIRST
-      if (b == DT_BAND_MW_FIRST + 2 && lo > 5150000000ULL) lo = 5150000000ULL;   // 6cm: from the start of the 5 GHz WLAN range, where such antennas resonate
-#endif
+      dt_res_lo(b, &lo, &slot);                                // 6cm may start lower, where the loaded calibration reaches
+      if (slot != loaded) { load_properties(slot); loaded = slot; }
       dt_sweep_now(lo, dt_band_hi(b), SWEEP_POINTS_MAX); }
     if (DT_SCAN_STOPPED()) break;
     dt_resl_find((uint8_t)b);
