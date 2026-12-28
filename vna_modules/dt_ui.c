@@ -125,7 +125,11 @@ static const struct { const char *name; freq_t f; } dt_loss_tbl[] = {
 
 // The main menu holds what a first-time user needs. Charts and tests that go deeper sit one
 // level down, under Advanced, so new ones never crowd the first screen.
+#ifdef DT_LITEVNA
+enum { M_CHECK, M_MULTI, M_TUNE, M_SWR, M_CABLE, M_CAL, M_ADV, M_SETTINGS, M_COUNT };   // Saved Results lives in Settings
+#else
 enum { M_CHECK, M_MULTI, M_TUNE, M_SWR, M_CABLE, M_SAVED, M_CAL, M_ADV, M_SETTINGS, M_COUNT };
+#endif
 #ifdef DT_S21
 #ifdef DT_LITEVNA
 enum { A_SMITH, A_RX, A_COAXT, A_PART, A_FAULT, A_ANT, A_SVC, A_FIT, A_RES, A_LOSS, A_FILTER, A_CHOKE, A_COUNT };   // the last three measure through PORT 2
@@ -572,7 +576,7 @@ static const uint8_t dt_set_lo[5] = { S_THEME, S_REF, S_SETS, S_DFU, S_COUNT };
 static int dt_set_grp(int s) { int g = 0; while (g < 3 && s >= dt_set_lo[g + 1]) g++; return g; }
 static int dt_set_off(void) { return U.view == V_SETTINGS && U.set_g ? dt_set_lo[U.set_g - 1] : 0; }
 #define DT_SET_OFF() dt_set_off()
-static int dt_set_len(void) { return U.set_g ? dt_set_lo[U.set_g] - dt_set_lo[U.set_g - 1] : 4; }
+static int dt_set_len(void) { return U.set_g ? dt_set_lo[U.set_g] - dt_set_lo[U.set_g - 1] : 5; }
 #endif
 #ifndef DT_LITEVNA
 #define DT_SET_OFF() 0
@@ -1200,9 +1204,7 @@ static const char *const dt_menu_notes[] = {
   "One frequency, live: SWR, impedance and L or C. For adjusting a tuner, a whip or a match.",
   "SWR across the band with a marker. Jog moves it, tap the chart to jump.",
   "Length, loss and open or shorted far end of a coax run. Leave the far end open.",
-#ifdef DT_LITEVNA
-  "Results you saved in Antenna Check, with a name if you like. Lay one over a live sweep to see what changed.",
-#else
+#ifndef DT_LITEVNA
   "Results you saved in Antenna Check. Lay one over a live sweep to see what changed.",
 #endif
 #if defined(DT_LITEVNA) && defined(DT_S21)
@@ -1217,7 +1219,7 @@ static const char *const dt_menu_notes[] = {
   "The Smith and R + jX charts and Coax Test, for when you want more than SWR.",
 #endif
 #ifdef DT_LITEVNA
-  "Theme, brightness, screen orientation, jog direction, touch calibration, cal sets on the SD card and more.",
+  "Theme, brightness, touch calibration, reference, country, cal sets and your Saved Results.",
 #else
   "Theme, brightness, screen orientation, jog direction, touch calibration and SD backup.",
 #endif
@@ -1751,7 +1753,10 @@ static void dt_build_model(void) {
     break;
   case V_MENU: {
     static const char *const labels[M_COUNT] = {"Antenna Check", "Multi-band Scan", "Tune Mode", "SWR Chart", "Cable Check",
-                                                "Saved Results", "Calibrate", "Advanced", "Settings"};
+#ifndef DT_LITEVNA
+                                                "Saved Results",
+#endif
+                                                "Calibrate", "Advanced", "Settings"};
     bool any_cal = dt_own_cal();                   // starters alone still say START HERE
     M.screen = DT_SCR_MENU; M.title = "MAIN MENU"; M.numbered = 1;
     M.cal = dt_cal_state();
@@ -1760,9 +1765,11 @@ static void dt_build_model(void) {
     M.items[M_MULTI].value = dt_groups[U.multi_group].name;
     M.items[M_TUNE].value = "one freq";
     M.items[M_CABLE].value = dt_vf_on() ? "Custom" : dt_coax[DT_COAX_IDX].name;
+#ifndef DT_LITEVNA
     { static char cnt[10]; int n = dt_saved_count();
       if (n) { char *p = dt_fmt_uint(cnt, n); strcpy(p, " saved"); M.items[M_SAVED].value = cnt; }
       else M.items[M_SAVED].value = "none"; }
+#endif
     M.items[M_SWR].value = dt_band >= 0 ? dt_bands[dt_band].name : NULL;
 #if defined(DT_LITEVNA) && defined(DT_S21)
     M.items[M_ADV].value = "charts, tests";
@@ -1775,11 +1782,10 @@ static void dt_build_model(void) {
     M.n_items = M_COUNT;
 #ifdef DT_LITEVNA
     // Four groups, so the first thing to do is not lost among the pro tools
-    M.sect_n = 4;
+    M.sect_n = 3;
     M.sect_at[0] = M_CHECK; M.sect_name[0] = "MEASURE";
     M.sect_at[1] = M_TUNE;  M.sect_name[1] = "TUNE AND LOOK";
-    M.sect_at[2] = M_SAVED; M.sect_name[2] = "YOUR DATA";
-    M.sect_at[3] = M_ADV;   M.sect_name[3] = "PRO TOOLS AND SETUP";
+    M.sect_at[2] = M_CAL;   M.sect_name[2] = "CALIBRATE, TOOLS, SETUP";
     M.guide = !any_cal ? (dt_any_cal_slot() >= 0 ? 2 : 1) : 0;
 #endif
 #ifdef DT_FV2
@@ -2198,15 +2204,17 @@ static void dt_build_model(void) {
     if (!U.set_g) {
       static const char *const gn[4] = {"Display and controls", "Measuring", "SD card", "Device"};
       static const char *const gi[4] = {"Theme, brightness, screen, jog direction, touch calibration.", "Reference impedance, country, averaging, port extension.", "Calibration sets and a backup of the whole unit on the SD card.", "Firmware update and About."};
-      static char cnt[4][12];
+      static char cnt[5][12];
       M.screen = DT_SCR_LIST; M.title = "SETTINGS";
       for (int g = 0; g < 4; g++) {
         M.items[g].label = gn[g];
         char *t = dt_fmt_uint(cnt[g], (uint32_t)(dt_set_lo[g + 1] - dt_set_lo[g])); strcpy(t, dt_set_lo[g + 1] - dt_set_lo[g] == 1 ? " setting" : " settings");
         M.items[g].value = cnt[g];
       }
-      M.n_items = 4;
-      M.note = U.sel < 4 ? gi[U.sel] : gi[0]; M.note_tight = 1;
+      M.items[4].label = "Saved Results";
+      { int n = dt_saved_count(); if (n) { char *t = dt_fmt_uint(cnt[4], (uint32_t)n); strcpy(t, " saved"); M.items[4].value = cnt[4]; } else M.items[4].value = "none"; }
+      M.n_items = 5;
+      M.note = U.sel < 4 ? gi[U.sel] : U.sel == 4 ? "Results you saved in Antenna Check, with a name if you like. Lay one over a live sweep to see what changed." : gi[0]; M.note_tight = 1;
       dt_set_keys("MENU", "UP", "DOWN", "OPEN");
       break;
     }
@@ -2989,8 +2997,8 @@ static void dt_build_model(void) {
     M.key_wide_last = 1;
     // Armed: "CONFIRM", not "DELETE?": the key font (dt_font_bodyb) has no '?', which vanished
 #ifdef DT_LITEVNA
-    if (n) dt_set_keys("MENU", U.del_armed ? "CONFIRM" : "DELETE", "NAME", "COMPARE");
-    else   dt_set_keys("MENU", NULL, NULL, NULL);
+    if (n) dt_set_keys("BACK", U.del_armed ? "CONFIRM" : "DELETE", "NAME", "COMPARE");
+    else   dt_set_keys("BACK", NULL, NULL, NULL);
 #else
     if (n) dt_set_keys("MENU", U.del_armed ? "CONFIRM" : "DELETE", "COMPARE", NULL);
     else   dt_set_keys("MENU", NULL, NULL, NULL);
@@ -4638,7 +4646,11 @@ static void dt_back(void) {
     case V_SETS:      dt_go(V_SETTINGS, S_SETS); break;
 #endif
     case V_ABOUT:     dt_go(V_SETTINGS, S_ABOUT); break;
+#ifdef DT_LITEVNA
+    case V_SAVED:     dt_go(V_SETTINGS, 0); U.set_g = 0; U.sel = 4; break;   // back to Settings, on its Saved Results row
+#else
     case V_SAVED:     dt_go(V_MENU, M_SAVED); break;
+#endif
 #ifdef DT_LITEVNA
     case V_NAME:      dt_go(V_SAVED, U.name_rec); break;
     case V_NAMEKB:    dt_go(V_NAME, DT_NAME_OWN); break;
@@ -5658,7 +5670,9 @@ static void dt_select(void) {
 #endif
       case M_TUNE:     dt_tune_open(); break;
       case M_CABLE:    dt_go(V_CABLE, 0); break;
+#ifndef DT_LITEVNA
       case M_SAVED:    U.del_armed = 0; { int n = dt_saved_count(); dt_go(V_SAVED, n ? n - 1 : 0); } break;
+#endif
 #ifdef DT_LITEVNA
       case M_CAL:      dt_go(V_CAL_SETUP, dt_cal_sel_for_band()); break;   // the range of the band in use is marked, as CAL on Antenna Check does
 #else
@@ -5765,7 +5779,7 @@ static void dt_select(void) {
   case V_CAL_DONE:  dt_open_check(); break;
   case V_SETTINGS:
 #ifdef DT_LITEVNA
-    if (!U.set_g) { if (U.sel < 4) { int g = U.sel; U.set_g = (uint8_t)(g + 1); U.sel = dt_set_lo[g]; U.dirty = true; } return; }   // a group opens
+    if (!U.set_g) { if (U.sel == 4) { U.del_armed = 0; int n = dt_saved_count(); dt_go(V_SAVED, n ? n - 1 : 0); return; } if (U.sel < 4) { int g = U.sel; U.set_g = (uint8_t)(g + 1); U.sel = dt_set_lo[g]; U.dirty = true; } return; }   // a group opens
 #endif
     switch (U.sel) {
 #ifdef DT_LITEVNA

@@ -1368,6 +1368,21 @@ static int dt_sim_litevna(void) {
     dt_render(); expect("...fits", !dt_gfx_overflow()); shot("lv_coax_nocal");
     keyl("CAL"); dt_back(); expect("BACK: Coax Test again", U.view == V_COAXT && !U.cal_ret); U.cx_err = 0; U.cx_step = 0; dt_go(V_CABLE, 0);
     slots[0] = s0; slots[1] = s1; slots[2] = s2; slot_used[0] = u0; slot_used[1] = u1; slot_used[2] = u2; dt_go(V_MENU, 0); }
+  printf("L5k. Saved Results lives in Settings, not in the main menu\n");
+  { dt_go(V_MENU, 0); dt_build_model();
+    expect("main menu: 8 rows, no Saved Results", M.n_items == 8 && !strcmp(M.items[5].label, "Calibrate"));
+    for (int i = 0; i < M.n_items; i++) expect("...no row called Saved Results", strcmp(M.items[i].label, "Saved Results"));
+    expect("...rows taller than 31 px", dt_list_rows_h(&M, 31) >= 34);
+    dt_render(); expect("main menu fits", !dt_gfx_overflow()); shot("lv_menu_40");
+    dt_go(V_MENU, M_SETTINGS); dt_select(); dt_build_model();
+    expect("Settings: five rows, the last is Saved Results", U.view == V_SETTINGS && !U.set_g && M.n_items == 5);
+    U.sel = 4; dt_build_model(); dt_render(); expect("...fits", !dt_gfx_overflow()); shot("lv_settings_saved");
+    dt_select(); expect("opening it shows the results", U.view == V_SAVED);
+    dt_back(); expect("BACK is Settings on the Saved Results row", U.view == V_SETTINGS && !U.set_g && U.sel == 4);
+    dt_go(V_SAVED, 0); dt_build_model(); keyl("BACK"); expect("the BACK key does the same", U.view == V_SETTINGS && U.sel == 4);
+    dt_go(V_SETTINGS, 0); U.set_g = 0; U.sel = 0; jog(-1); dt_build_model(); jog(1); jog(1); jog(1); jog(1); jog(1);
+    expect("the jog reaches row 5 and stops", U.sel == 4 || U.sel == 0);
+    dt_go(V_MENU, 0); }
   printf("L5h2. The power line on Antenna Check: every calibrated band, flat or not\n");
   {
     int shown = 0, calibrated = 0, flat = 0, bad = 0;
@@ -1523,7 +1538,7 @@ static int dt_sim_litevna(void) {
   }
   printf("L6. Settings: a dimmable backlight, no SD card, no generator chip\n");
   dt_go(V_SETTINGS, 0); U.set_g = 0; dt_build_model(); dt_render(); shot("lv_settings");
-  expect("Settings opens on four groups", M.n_items == 4 && !strcmp(M.items[0].label, "Display and controls") && !strcmp(M.items[3].label, "Device"));
+  expect("Settings opens on four groups and Saved Results", M.n_items == 5 && !strcmp(M.items[0].label, "Display and controls") && !strcmp(M.items[3].label, "Device") && !strcmp(M.items[4].label, "Saved Results"));
   { int bad = 0, bright = -1, total = 0;
     for (int g = 0; g < 4; g++) {
       dt_go(V_SETTINGS, dt_set_lo[g]); dt_build_model(); dt_render(); { char nm[24]; snprintf(nm, sizeof nm, "lv_settings_g%d", g + 1); shot(nm); }

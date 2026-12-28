@@ -541,7 +541,7 @@ static const char *fit_label(const char *s, int maxw, const dt_font_t **f) {
 #ifdef DT_LITEVNA
 // The height of a list row as build_list draws it: the same number the touch code has to divide by
 int dt_list_rows_h(const dt_model_t *m, int row_h) {
-  if (m->sect_n) row_h = DT_SECT_ROW_H;
+  if (m->sect_n) row_h = m->n_items == 8 ? 34 : DT_SECT_ROW_H;   // the main menu (8 rows) has room for taller ones
   const int sect_h = m->sect_n * DT_SECT_H;
   if (m->note_tight && (m->note || m->note_rows) && m->n_items) {                    // the note matters here: tighter rows make room for it
     int r = (DT_KEYS_Y - DT_STATUS_H - sect_h - 22 - 18 * (m->note_rows ? m->note_rows : wrap_lines(DT_W - 36, &dt_font_body, m->note))) / m->n_items;
