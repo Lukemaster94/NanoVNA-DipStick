@@ -377,12 +377,16 @@ static struct {
   // tune mode
   freq_t tune_f;
   uint8_t tune_step, tune_have;
+#ifdef DT_LITEVNA
+  uint8_t cal_ret;                     // a screen with no calibration sent us to Calibrate: this view (bit 7: Cable Check for the port extension) is where it leads back when done
+#endif
   int8_t tune_cal;                     // calibration slot covering tune_f, -1 none
   float tune_swr, tune_r, tune_x, tune_best;
   // frequency keypad (Tune Mode, and Antenna Check's TARGET)
   char kp[DT_KP_LEN + 1];
 #ifdef DT_PORT_EXT
   uint8_t kp_ext;                      // the keypad types the port extension (Settings), not a frequency
+  uint8_t cab_ext;                     // Cable Check was opened from that keypad: USE takes the reading as the port extension, CANCEL goes back to Settings
 #endif
   uint8_t kp_target;                   // the keypad was opened from Antenna Check, to type the TARGET (issue #68);
                                        // 2 and 3: from Custom range, for its start and its end
@@ -549,6 +553,9 @@ static void dt_sets_open(void);
 #define DT_SETS_RESET
 #endif
 static float dt_cx_len_m(void);
+#ifdef DT_PORT_EXT
+static bool dt_ext_cable_ok(void);
+#endif
 static bool dt_cx_vf_ok(void);
 #if defined(DT_LITEVNA) && defined(DT_S21)
 // The connect page comes first when nothing stands in the way of measuring (a THRU step or a calibration still needed goes first)
@@ -595,6 +602,12 @@ static void dt_go(uint8_t view, uint8_t sel) {
   }
 #endif
   U.cab_pick = 0;
+#ifdef DT_LITEVNA
+  if (view != V_CAL_SETUP && view != V_CAL_STEP && view != V_CAL_DONE && view != V_HELP) U.cal_ret = 0;   // only the calibration steps lead back
+#endif
+#ifdef DT_PORT_EXT
+  if (view != V_CABLE && view != V_HELP) U.cab_ext = 0;   // a normal visit to Cable Check knows nothing of this
+#endif
 #if defined(DT_LITEVNA) && defined(DT_S21)
   U.conn = 0;
 #endif
@@ -2173,7 +2186,11 @@ static void dt_build_model(void) {
     if (U.cal_range == DT_CAL_WIDE) { M.cal_rough = 1; M.cal_band_n = 0; M.cal_bands = "any, roughly"; }
 #endif
     M.key_wide_last = 1;
+#ifdef DT_LITEVNA
+    dt_set_keys(U.cal_ret ? "BACK" : "MENU", "REDO", "ANTENNA CHECK", NULL);
+#else
     dt_set_keys("MENU", "REDO", "ANTENNA CHECK", NULL);
+#endif
     break;
   }
   case V_SETTINGS: {
@@ -2382,7 +2399,7 @@ static void dt_build_model(void) {
     if (U.chart == DT_CHART_FAULT) {               // echoes against distance
       M.title = "CABLE FAULT"; M.band = NULL; M.band_lo = M.band_hi = 0;
       M.flt_nocal = U.fault_nocal; M.flt_feet = !(DT_CFG_FLAGS & DT_FLAG_METRES); M.flt_zoom = U.fault_zoom;
-      dt_set_keys("BACK", dt_hold ? "RESUME" : "HOLD", U.fault_zoom ? "FULL" : "ZOOM", NULL);
+      dt_set_keys("BACK", dt_hold ? "RESUME" : "HOLD", U.fault_zoom ? "FULL" : "ZOOM", U.fault_nocal ? "CAL" : NULL);
       if (U.fault_nocal) { M.cal = -1; break; }
       if (U.have && sweep_points >= 8) {
         float vf = dt_fault_vf(), step = (float)(frequency1 - frequency0) / (float)(sweep_points - 1);
@@ -2682,6 +2699,13 @@ static void dt_build_model(void) {
     else if (U.cab_pick) dt_set_keys("CANCEL", "CUSTOM", "SELECT", NULL);
     else                 dt_set_keys("MENU", "COAX", M.cab_feet ? "M" : "FT", "TABLE");
     if (!U.cab_pick && !U.vf_edit) M.keys[4] = "MEASURE";
+#ifdef DT_PORT_EXT
+    M.cab_ext = U.cab_ext ? (dt_ext_cable_ok() ? 2 : 1) : 0;
+    if (U.cab_ext && !U.cab_pick && !U.vf_edit) { M.keys[0] = "BACK"; M.keys[3] = M.cab_ext == 2 ? "USE" : "MEASURE"; if (M.cab_ext != 2) M.keys[4] = NULL; }   // no TABLE here: USE takes the reading as the port extension
+#endif
+#ifdef DT_LITEVNA
+    if (U.cab_nocal == 1 && !U.cab_pick && !U.vf_edit) { M.keys[3] = "CAL"; M.keys[4] = "MEASURE"; }   // no calibration: on to Calibrate and back
+#endif
     M.key_wide_last = 1;
     break;
   }
@@ -2697,6 +2721,7 @@ static void dt_build_model(void) {
     M.part_lim = U.part.state == DT_PART_BIG ? (U.part.cap ? dt_part_cmax(U.part_flo) : dt_part_lmax(U.part_flo))
                : U.part.state == DT_PART_SMALL || U.part.state == DT_PART_SHORT ? (U.part.cap ? dt_part_cmin(U.part_fhi) : dt_part_lmin(U.part_fhi)) : 0;
     dt_set_keys("BACK", "AGAIN", NULL, NULL); M.key_wide_last = 1;
+    if (U.part.state == DT_PART_NOCAL && !U.part_busy) { M.keys[2] = "CAL"; M.key_wide_last = 0; }   // no calibration: on to Calibrate and back
     break;
   }
   case V_RES: {
@@ -2722,9 +2747,9 @@ static void dt_build_model(void) {
 #endif
       M.note = rn; }
     else if (U.res_n && U.res_tot > U.res_n) { char *t = dt_fmt_uint(rn, U.res_n); strcpy(t, " best of "); t = dt_fmt_uint(t + 9, U.res_tot); strcpy(t, " resonances shown. Pick a band to see the rest."); M.note = rn; }
-    else M.note = U.res_n ? "Where the reactance is zero, band by band. Tap one to check the antenna there." : U.res_nocal ? "Calibrate first." : "No resonance in the calibrated bands.";
+    else M.note = U.res_n ? "Where the reactance is zero, band by band. Tap one to check the antenna there." : U.res_nocal ? "Tap CALIBRATE: HF all bands, then BACK brings you here." : "No resonance in the calibrated bands.";
     M.note_tight = 1;
-    dt_set_keys("BACK", "SCAN", NULL, "OPEN");
+    dt_set_keys("BACK", "SCAN", U.res_nocal ? "CAL" : NULL, "OPEN");
     break;
   }
   case V_FIT: {
@@ -2800,7 +2825,11 @@ static void dt_build_model(void) {
     if (U.cx_len10) { dt_fmt_fixed(len, U.cx_len10 / 10.0f, 1); M.cx_len = len; }
     { static const char *const st[3] = {"0.1", "1", "10"}; char *p = dt_cat(stepv, st[U.cx_lstep % 3]); p = dt_cat(p, " "); dt_cat(p, M.cx_unit); M.cx_stepv = stepv; }
     static const char *const msgs[] = {NULL,
+#ifdef DT_LITEVNA
+      "No calibration yet. Press CAL: HF all bands (and VHF/UHF for short cables). BACK then returns here.",
+#else
       "No reading: calibrate HF all bands first (and VHF/UHF for short cables).",
+#endif
       "Most of the signal is soaked up at the far end: take the antenna or load off.",
       "Too long for this sweep to measure.",
       "The far end doesn't read as a short. Check the short and press MEASURE again.",
@@ -2810,7 +2839,11 @@ static void dt_build_model(void) {
     float lm = dt_cx_len_m();
     M.cx_vf = lm > 0 && U.cx.delay > 0 ? 2.0f * lm / (DT_C_MPS * U.cx.delay) : 0;
     if (U.cx_step == 0)      { dt_set_keys("BACK", "STEP", "\x81", "+"); M.keys[4] = "NEXT"; }
+#ifdef DT_LITEVNA
+    else if (U.cx_step < 3)  { dt_set_keys("BACK", "MEASURE", U.cx_err == 1 ? "CAL" : NULL, NULL); M.key_wide_last = U.cx_err != 1; }   // 1: no calibration (DT_CX_NOCAL)
+#else
     else if (U.cx_step < 3)  { dt_set_keys("BACK", "MEASURE", NULL, NULL); M.key_wide_last = 1; }
+#endif
     else if (dt_cx_vf_ok())  dt_set_keys("BACK", feet ? "M" : "FT", "AGAIN", "USE VF");
     else                     dt_set_keys("BACK", feet ? "M" : "FT", "AGAIN", NULL);
     break;
@@ -4022,8 +4055,24 @@ static void dt_res_scan(void) {
 static void dt_res_open(void) { U.res_n = 0; U.res_nocal = 0; dt_go(V_RES, 0); dt_res_scan(); }
 static void dt_fit_open(void) { U.fit_n = 0; U.fit_nocal = 0; dt_go(V_FIT, 0); dt_fit_scan(); }
 static void dt_open_band(int b);
+#ifdef DT_LITEVNA
+// A screen with no calibration to measure with: on to Calibrate with the range that fits (0 HF ALL, 1 VHF/UHF),
+// and when the steps are done, BACK is this screen again
+static void dt_cal_from(uint8_t view, uint8_t range) {
+  U.cal_ret = (uint8_t)(view
+#ifdef DT_PORT_EXT
+    | (view == V_CABLE && U.cab_ext ? 0x80 : 0)
+#endif
+  );
+  dt_go(V_CAL_SETUP, range);
+}
+#endif
 static void dt_fit_go(int r) {
+#ifdef DT_LITEVNA
+  if (r >= U.fit_n) { dt_cal_from(V_FIT, 0); return; }                            // the "not rated" line: calibrate, then back here
+#else
   if (r >= U.fit_n) { dt_go(V_CAL_SETUP, 0); return; }                          // the "not rated" line: calibrate
+#endif                          // the "not rated" line: calibrate
   uint8_t id = U.fit_b[r];
   if (id & 0x80) dt_goto_freq((freq_t)dt_svcg_at(0, id & 0x7F)->khz * 1000); else dt_open_band(id);
 }
@@ -4430,6 +4479,27 @@ static void dt_part_open(void) {
   dt_go(V_PART, 0);
   U.conn = 3;
 }
+// Calibrate is done (or left): back to the screen that asked for it, as it opens fresh
+static void dt_cal_return(void) {
+  uint8_t v = U.cal_ret & 0x7F;
+#ifdef DT_PORT_EXT
+  uint8_t ext = U.cal_ret >> 7;
+#endif
+  U.cal_ret = 0;
+  switch (v) {
+    case V_RES:   dt_res_open(); break;
+    case V_FIT:   dt_fit_open(); break;
+    case V_PART:  dt_part_open(); break;
+    case V_COAXT: dt_go(V_COAXT, 0); break;
+    case V_CHART: dt_fault_open(); break;
+    case V_CABLE: dt_go(V_CABLE, 0);
+#ifdef DT_PORT_EXT
+                  U.cab_ext = ext;
+#endif
+                  break;
+    default:      dt_go(V_MENU, M_CHECK); break;
+  }
+}
 // Measure the part on PORT 1: every calibrated range is swept (dt_part_measure), then the band is back as it was
 static void dt_part_go(void) {
   if (U.part_busy) return;
@@ -4534,7 +4604,11 @@ static void dt_back(void) {
 #else
     case V_BANDS:     dt_go(V_GROUPS, U.group); break;
 #endif
+#ifdef DT_LITEVNA
+    case V_CAL_SETUP: if (U.cal_ret) dt_cal_return(); else dt_go(V_MENU, M_CAL); break;
+#else
     case V_CAL_SETUP: dt_go(V_MENU, M_CAL); break;
+#endif
     // An abandoned calibration: dt_cal_begin() cleared the one in use, so load the saved one
     // again (as Lite does). Without this the menu said NEEDED and readings were uncalibrated
     // until a band was opened, though the saved calibration was untouched.
@@ -4550,7 +4624,11 @@ static void dt_back(void) {
       dt_go(V_CAL_SETUP, U.cal_range);
 #endif
       break;
+#ifdef DT_LITEVNA
+    case V_CAL_DONE:  if (U.cal_ret) dt_cal_return(); else dt_go(V_MENU, M_CHECK); break;
+#else
     case V_CAL_DONE:  dt_go(V_MENU, M_CHECK); break;
+#endif
 #ifdef DT_LITEVNA
     case V_SETTINGS:  if (U.set_g) { int g = U.set_g - 1; dt_go(V_SETTINGS, 0); U.set_g = 0; U.sel = (uint8_t)g; } else dt_go(V_MENU, M_SETTINGS); break;
 #else
@@ -4605,6 +4683,9 @@ static void dt_back(void) {
     case V_CABLE:
       if (U.vf_edit) { U.vf_edit = 0; U.vf_err = 0; U.dirty = true; break; }
       if (U.cab_pick) { dt_coax_close(); break; }
+#ifdef DT_PORT_EXT
+      if (U.cab_ext) { dt_go(V_SETTINGS, S_EXT); break; }
+#endif
       dt_go(V_MENU, M_CABLE); break;
     case V_CABLE_TBL: dt_go(V_CABLE, 0); break;
     case V_HELP:      dt_go(U.help_from, U.help_sel); break;
@@ -5367,13 +5448,22 @@ static void dt_kp_open_ext(void) {
 static bool dt_ext_cable_ok(void) {
   return (U.cab.flags & DT_CABLE_VALID) && !(U.cab.flags & DT_CABLE_LOADED) && !(U.cab.flags & DT_CABLE_ALIAS) && U.cab.delay > 0;
 }
+// USE in Cable Check (opened from the keypad): the reading as the port extension, and back to Settings
+static void dt_ext_use_cable(void) {
+  if (!dt_ext_cable_ok()) return;
+  float ps = U.cab.delay * 0.5e12f;                          // one way is half the round trip
+  if (!(ps <= (float)DT_EXT_MAX_PS)) { U.cab_ext = 0; dt_go(V_KEYPAD, 0); U.kp_ext = 1; U.kp_err = "Too long: 100 ns (20 m) at most"; return; }
+  dt_ext_set((uint32_t)(ps + 0.5f));
+  dt_ext_changed();
+  dt_go(V_SETTINGS, S_EXT);
+}
 // unit: 0 ns, 1 the cable's length (feet or metres, as Cable Check shows them), 2 off, 3 Cable Check's reading
 static void dt_ext_enter(int unit) {
   float ps;
   if (unit == 2) ps = 0;
   else if (unit == 3) {
-    if (!dt_ext_cable_ok()) { U.kp_err = "Run Cable Check on this cable first"; U.dirty = true; return; }
-    ps = U.cab.delay * 0.5e12f;
+    dt_go(V_CABLE, 0); U.cab_ext = 1;               // measure it there (or take the last reading): USE brings it back here
+    return;
   } else {
     if (!U.kp[0]) { dt_go(V_SETTINGS, S_EXT); return; }       // nothing typed: back unchanged
     float v = (float)dt_kp_value(1000) * 0.001f;               // what was typed (dt_kp_value gives it x 1000)
@@ -5554,7 +5644,7 @@ static void dt_select(void) {
   case V_PART: dt_part_go(); break;               // jog push: AGAIN
   case V_ANT: dt_goto_freq(U.ant_f); break;       // jog push: CHECK
   case V_SVC: dt_svc_go(U.sel); break;            // a tap or the jog: that service's frequency
-  case V_RES: if (U.sel < U.res_n) dt_goto_freq(U.res_f[U.sel]); break;   // a tap or the jog: Antenna Check at that frequency
+  case V_RES: if (U.sel < U.res_n) dt_goto_freq(U.res_f[U.sel]); else if (U.res_nocal) dt_cal_from(V_RES, 0); break;   // a tap or the jog: Antenna Check at that frequency
   case V_FIT: dt_fit_go(U.sel); break;            // a tap or the jog: that band or service in Antenna Check
 #endif
   case V_CABLE_TBL: dt_back(); break;
@@ -5909,6 +5999,7 @@ static void dt_key(int k) {
     if (U.multi_busy) break;
     if (k == 0) dt_back();
     if (k == 1) dt_res_scan();
+    if (k == 2 && U.res_nocal) dt_cal_from(V_RES, 0);
     if (k == 3) dt_select();
     break;
   case V_FIT:                                      // BACK, SCAN, OPEN
@@ -5923,8 +6014,8 @@ static void dt_key(int k) {
     if (k == 2) { static const uint8_t st[] = {90, 92, 95, 97, 100}; int i = 0; while (i < 4 && st[i] <= U.ant_vf) i++; U.ant_vf = st[i == 4 && st[4] <= U.ant_vf ? 0 : i]; U.dirty = true; }
     if (k == 3) dt_goto_freq(U.ant_f);
     break;
-  case V_PART:                                     // BACK, AGAIN
-    if (k == 0) dt_back(); else dt_part_go();
+  case V_PART:                                     // BACK, AGAIN (CAL with no calibration)
+    if (k == 0) dt_back(); else if (k == 2 && U.part.state == DT_PART_NOCAL) dt_cal_from(V_PART, 0); else dt_part_go();
     break;
 #endif
   case V_CHECK:                                    // MENU, down, BAND or CLEAR, up, SAVE or CAL
@@ -5991,6 +6082,10 @@ static void dt_key(int k) {
     else dt_cal_measure();
     break;
   case V_CAL_DONE:
+#ifdef DT_LITEVNA
+    if (k == 0 && U.cal_ret) dt_cal_return();
+    else
+#endif
     if (k == 0) dt_go(V_MENU, M_CHECK);
     if (k == 1) dt_cal_begin(U.cal_range);
     if (k == 2) dt_open_check();
@@ -6100,6 +6195,7 @@ static void dt_key(int k) {
       if (k == 0) dt_back();
       if (k == 1) dt_hold_toggle();
       if (k == 2) { U.fault_zoom ^= 1; U.mk_set = 0; U.dirty = true; }
+      if (k == 3 && U.fault_nocal) dt_cal_from(V_CHART, 1);
       break;
     }
 #endif
@@ -6133,9 +6229,25 @@ static void dt_key(int k) {
       if (k == 2) dt_coax_choose(U.cab_pick_sel);
       break;
     }
+#ifdef DT_PORT_EXT
+    if (U.cab_ext) {                               // CANCEL, COAX, M / FT, USE, MEASURE
+      if (k == 0) dt_go(V_SETTINGS, S_EXT);        // the old value stays
+      if (k == 3 && U.cab_nocal == 1) dt_cal_from(V_CABLE, 0);
+      else if (k == 3 && dt_ext_cable_ok()) dt_ext_use_cable();
+      else if (k == 3) dt_cable_measure();               // the key reads MEASURE while there is nothing to use
+      else if (k == 1) dt_coax_open();
+      else if (k == 2) { DT_CFG_FLAGS ^= DT_FLAG_METRES; dt_save_config(); U.dirty = true; }
+      else if (k == 4) dt_cable_measure();
+      break;
+    }
+#endif
     if (k == 0) dt_go(V_MENU, M_CABLE);
     if (k == 1) dt_coax_open();
     if (k == 2) { DT_CFG_FLAGS ^= DT_FLAG_METRES; dt_save_config(); U.dirty = true; }
+#ifdef DT_LITEVNA
+    if (k == 3 && U.cab_nocal == 1) dt_cal_from(V_CABLE, 0);
+    else
+#endif
     if (k == 3) dt_go(V_CABLE_TBL, 0);
     if (k == 4) dt_cable_measure();
     break;
@@ -6204,6 +6316,9 @@ static void dt_key(int k) {
     } else if (U.cx_step < 3) {
       if (k == 0) dt_back();
       if (k == 1) dt_select();
+#ifdef DT_LITEVNA
+      if (k == 2 && U.cx_err == 1) dt_cal_from(V_COAXT, 0);
+#endif
     } else {
       bool use = dt_cx_vf_ok();                    // BACK, M or FT, AGAIN, USE VF
       if (k == 0) dt_go(V_ADV, A_COAXT);

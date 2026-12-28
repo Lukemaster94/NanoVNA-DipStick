@@ -2007,7 +2007,11 @@ static void build_fault(const dt_model_t *m) {
   dt_text(18, y + 6, &dt_font_small, T->muted, DT_LEFT, m->flt_peaks == 3 ? "WITHIN" : "ECHO AT");
   if (m->flt_nocal) {
     dt_text(18, y + 30, &dt_font_bodyb, T->bad, DT_LEFT, "NEEDS A CALIBRATION");
+#ifdef DT_LITEVNA
+    dt_text(18, y + 52, &dt_font_body, T->para, DT_LEFT, "Press CAL: VHF / UHF (or HF). BACK returns here.");
+#else
     dt_text(18, y + 52, &dt_font_body, T->para, DT_LEFT, "Calibrate VHF / UHF (or HF) first.");
+#endif
     soft_keys(m);
     return;
   }
@@ -2479,9 +2483,17 @@ static void build_cable(const dt_model_t *m) {
 #ifdef DT_DEEPVNA
       m->cab_nocal == 2 ? "RF ERROR: measurement failed. Try again." :
 #endif
+#ifdef DT_LITEVNA
+      m->cab_nocal ? "No calibration yet. Press CAL: calibrate HF all bands (and VHF/UHF for short cables and 146 MHz loss). BACK then returns here." :
+#else
       m->cab_nocal ? "Needs a calibration first: Calibrate > HF all bands (and VHF/UHF for short cables and 146 MHz loss)." :
+#endif
       (m->cab_flags & 0x04) ? "Most of the signal is soaked up at the far end: an antenna or load is still connected. Disconnect it and measure again." :
       alias ? "Longer than this sweep can follow. Try again: very long runs may need to be checked in sections." :
+#ifdef DT_PORT_EXT
+      m->cab_ext == 2 ? "For the port extension: USE takes this cable's length. It may be from another cable: connect yours, far end open, and press MEASURE to be sure. BACK changes nothing." :
+      m->cab_ext == 1 && !m->cab_flags ? "For the port extension: connect the cable you will use to PORT 1 and leave the far end open (nothing on it), then press MEASURE. BACK changes nothing." :
+#endif
       !m->cab_flags ? "Connect the cable to PORT 1 and leave the far end open (nothing on it). Press COAX, tap a cable or press CUSTOM, then press MEASURE." :
       shorted ? "The far end reads as a short. If it should be open, there is a short (or crushed spot) at this distance." :
       "Length uses the coax type's velocity factor. Loss is one way, through the whole cable. TABLE: loss on every band.";
@@ -2889,7 +2901,7 @@ static void build_part(const dt_model_t *m) {
     y += 14;
     const char *why = "";
     char *p = part_why;
-    if (m->part_state == 1) why = "No calibration covers a range to measure with. Calibrate HF all bands first (and VHF/UHF for small parts).";
+    if (m->part_state == 1) why = "No calibration yet. Press CAL: HF all bands (and VHF/UHF for small parts). BACK then returns here.";
     else if (m->part_state == 5) { p = cat(part_why, "At "); p = dt_fmt_freq(p, m->part_flo); cat(p, m->part_cap ? ", the lowest frequency calibrated, it has less than 5 ohm of reactance: too little to tell from the calibration's error." : ", the lowest frequency calibrated, it already has over 800 ohm: too much to read, or it is too near its own resonance."); why = part_why; }
     else if (m->part_state == 6) { p = cat(part_why, "At "); p = dt_fmt_freq(p, m->part_fhi); cat(p, m->part_cap ? ", the highest frequency calibrated, it still has over 800 ohm: no part, or one too small to read." : ", the highest frequency calibrated, it has less than 5 ohm."); why = part_why; }
     else if (m->part_state == 4) why = "Under 1.5 ohm all over the calibrated range: a short, a very small coil, or a very large capacitor. They look alike here.";

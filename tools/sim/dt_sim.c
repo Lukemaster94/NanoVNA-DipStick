@@ -985,7 +985,13 @@ static int dt_sim_litevna(void) {
   {
     dt_go(V_ADV, A_FAULT); dt_build_model(); push(); dt_build_model();
     expect("with no calibration it says so", U.view == V_CHART && U.fault_nocal && M.flt_nocal);
-    dt_render(); expect("...and it fits", !dt_gfx_overflow()); shot("lv_fault_nocal"); keyl("BACK");
+    dt_render(); expect("...and it fits", !dt_gfx_overflow()); shot("lv_fault_nocal");
+    keyl("CAL"); expect("CAL leads to Calibrate with VHF/UHF picked", U.view == V_CAL_SETUP && U.sel == 1 && U.cal_ret);
+    dt_go(V_CAL_DONE, 0); dt_build_model(); expect("end of the steps: BACK instead of MENU", !strcmp(M.keys[0], "BACK"));
+    keyl("BACK"); expect("BACK is Cable Fault again", U.view == V_CHART && U.chart == DT_CHART_FAULT && !U.cal_ret);
+    keyl("CAL"); dt_back(); expect("BACK out of the range list is Cable Fault too", U.view == V_CHART && U.chart == DT_CHART_FAULT && !U.cal_ret);
+    keyl("CAL"); dt_go(V_MENU, 0); expect("another way out forgets the way back", !U.cal_ret);
+    dt_go(V_ADV, A_FAULT); push(); keyl("BACK");
     lv_cal(1);                                                 // VHF / UHF
     dt_go(V_ADV, A_FAULT); dt_build_model();
     expect("Advanced lists Cable Fault", !strcmp(M.items[A_FAULT].label, "Cable Fault"));
@@ -1245,6 +1251,8 @@ static int dt_sim_litevna(void) {
     dt_fit_open(); U.fit_nocal = 3; dt_build_model();
     expect("the not-rated line reads 3 bands not rated and fits", !strcmp(M.items[M.n_items - 1].label, "3 bands not rated"));
     dt_render(); expect("...also then", !dt_gfx_overflow()); shot("lv_fit_nocal");
+    U.sel = U.fit_n; dt_select(); expect("the not-rated row leads to Calibrate", U.view == V_CAL_SETUP && U.cal_ret);
+    dt_back(); expect("BACK: Which Bands Fit? again", U.view == V_FIT && !U.cal_ret);
     U.sel = (uint8_t)(U.fit_n); dt_select();
     expect("the not-rated line opens Calibrate", U.view == V_CAL_SETUP);
     dt_fit_open(); keyl("BACK"); expect("BACK goes to Advanced", U.view == V_ADV && U.sel == A_FIT);
@@ -1313,6 +1321,53 @@ static int dt_sim_litevna(void) {
     dt_sweep_fresh = true; dt_ui_draw(REDRAW_PLOT); dt_build_model();
     expect("a few bad points (one in eight) raise no alarm", !M.cal_over);
   }
+  printf("L5j. Port extension: CABLE opens Cable Check, USE brings the length back\n");
+#ifdef DT_PORT_EXT
+  {   // Port extension -> CABLE: Cable Check opens at once, USE takes the length and goes back to Settings
+    uint32_t old = dt_ext_get(); dt_ext_set(1234);
+    U.cab.flags = DT_CABLE_VALID; U.cab.delay = 10e-9f; dt_go(V_SETTINGS, S_EXT); dt_kp_open_ext(); dt_build_model();
+    expect("ext keypad open", U.view == V_KEYPAD && U.kp_ext);
+    keyl("CABLE"); dt_build_model();
+    expect("CABLE opens Cable Check in port-extension mode", U.view == V_CABLE && U.cab_ext && M.cab_ext == 2);
+    expect("keys: BACK and USE, no TABLE", !strcmp(M.keys[0], "BACK") && M.keys[3] && !strcmp(M.keys[3], "USE"));
+    dt_render(); expect("ext cable screen fits", !dt_gfx_overflow()); shot("cable_ext_result");
+    keyl("BACK"); expect("BACK: back in Settings, value unchanged", U.view == V_SETTINGS && dt_ext_get() == 1234);
+    dt_kp_open_ext(); keyl("CABLE"); keyl("USE");
+    expect("USE: Settings, extension = half the round trip", U.view == V_SETTINGS && dt_ext_get() != 1234 && dt_ext_get() > 0);
+    printf("     extension %u ps, view %s\n", (unsigned)dt_ext_get(), view_name[U.view]);
+    dt_go(V_CABLE, 0); dt_build_model(); expect("normal entry: no ext keys", !M.cab_ext && M.keys[3] && strcmp(M.keys[3], "USE"));
+    dt_kp_open_ext(); keyl("CABLE"); U.cab.flags = 0; dt_build_model();
+    expect("no reading: hint shown, MEASURE is a key and the last one, no USE", M.cab_ext == 1 && !strcmp(M.keys[3], "MEASURE") && !M.keys[4] && !strcmp(M.keys[0], "BACK"));
+    { int hit = 0; for (int i = 0; i < 5 && M.keys[i]; i++) if (!strcmp(M.keys[i], "MEASURE")) hit = 1; expect("the hint's MEASURE is on the screen", hit); }
+    attached = PART_CABLE; cab_len = 10; cab_end = 1; dt_select_band(5); dt_band = 5;
+    keyl("MEASURE"); dt_build_model();
+    expect("pressing MEASURE (touch) measures: a reading, USE offered", U.view == V_CABLE && U.cab_ext && M.cab_ext == 2 && !strcmp(M.keys[3], "USE"));
+    U.cab.flags = 0; dt_build_model(); jog(1); dt_build_model();
+    expect("the jog does not trigger a hidden action here", U.view == V_CABLE && U.cab_ext);
+    U.cab.flags = 0;
+    dt_render(); expect("hint fits", !dt_gfx_overflow()); shot("cable_ext_hint");
+    dt_back(); expect("BACK: Settings, unchanged", U.view == V_SETTINGS && U.cab_ext == 0);
+    dt_ext_set(old);
+  }
+#endif
+  { dt_go(V_RES, 0); U.res_n = 0; U.res_nocal = 1; dt_build_model();
+    expect("Resonance List with no calibration: CAL key and the row CALIBRATE", M.keys[2] && !strcmp(M.keys[2], "CAL") && M.items[0].value && !strcmp(M.items[0].value, "CALIBRATE"));
+    dt_render(); expect("...fits", !dt_gfx_overflow()); shot("lv_res_nocal");
+    U.sel = 0; dt_select(); expect("tapping the row leads to Calibrate", U.view == V_CAL_SETUP && U.cal_ret);
+    dt_back(); expect("BACK: Resonance List again", U.view == V_RES && !U.cal_ret); dt_go(V_MENU, 0); }
+  { properties_t s0 = slots[0], s1 = slots[1], s2 = slots[2]; bool u0 = slot_used[0], u1 = slot_used[1], u2 = slot_used[2];
+    slot_used[0] = slot_used[1] = slot_used[2] = false;
+    attached = PART_CABLE; cab_len = 10; cab_end = 1;
+    dt_go(V_CABLE, 0); keyl("MEASURE"); dt_build_model();
+    expect("Cable Check with no calibration asks for one", M.cab_nocal == 1);
+    expect("...with a CAL key in place of TABLE", M.keys[3] && !strcmp(M.keys[3], "CAL"));
+    dt_render(); expect("...and the text fits", !dt_gfx_overflow()); shot("lv_cable_nocal");
+    { int v0 = U.view; keyl("CAL"); expect("CAL leads to Calibrate", U.view == V_CAL_SETUP && U.cal_ret); dt_back(); expect("BACK: Cable Check again", U.view == v0 && !U.cal_ret); }
+    dt_go(V_COAXT, 0); U.cx_step = 1; U.cx_err = 1; dt_build_model();
+    expect("Coax Test with no calibration: CAL key", M.keys[2] && !strcmp(M.keys[2], "CAL"));
+    dt_render(); expect("...fits", !dt_gfx_overflow()); shot("lv_coax_nocal");
+    keyl("CAL"); dt_back(); expect("BACK: Coax Test again", U.view == V_COAXT && !U.cal_ret); U.cx_err = 0; U.cx_step = 0; dt_go(V_CABLE, 0);
+    slots[0] = s0; slots[1] = s1; slots[2] = s2; slot_used[0] = u0; slot_used[1] = u1; slot_used[2] = u2; dt_go(V_MENU, 0); }
   printf("L5h2. The power line on Antenna Check: every calibrated band, flat or not\n");
   {
     int shown = 0, calibrated = 0, flat = 0, bad = 0;
@@ -1633,6 +1688,9 @@ static int dt_sim_litevna(void) {
     keyl("START");
     expect("no calibration: says so, with no number", U.view == V_PART && U.part.state == DT_PART_NOCAL);
     dt_build_model(); dt_render(); shot("lv_part_nocal"); expect("it fits", !dt_gfx_overflow());
+    expect("Coil / Capacitor: a CAL key", M.keys[2] && !strcmp(M.keys[2], "CAL"));
+    keyl("CAL"); expect("CAL: Calibrate with HF ALL", U.view == V_CAL_SETUP && U.sel == 0 && U.cal_ret);
+    dt_back(); expect("BACK: Coil / Capacitor again", U.view == V_PART && !U.cal_ret);
     lv_cal(0); lv_cal(1); lv_cal(2);
     dt_go(V_ADV, A_PART); dt_select(); keyl("START");
     struct { const char *name; int part; double v, x, q; int state, cap; double lo, hi; const char *shot_; } t[] = {

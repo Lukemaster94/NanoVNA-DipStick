@@ -284,6 +284,7 @@ typedef struct {
 #endif
 #ifdef DT_PORT_EXT
   const char *kp_hint;         // the number pad: what to type, in place of the frequency hint
+  uint8_t cab_ext;             // Cable Check opened from the port extension keypad: 1 no reading to use yet, 2 USE takes this one
   const char *ext_txt;         // "EXT 5.0 ns" in the status bar while a port extension is on, else NULL
 #endif
   // about
