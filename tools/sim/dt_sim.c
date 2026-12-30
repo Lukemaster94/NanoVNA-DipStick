@@ -1738,7 +1738,7 @@ static int dt_sim_litevna(void) {
   { uint32_t old_h[6]; int old_n = 0;
     for (int i = 0; i < SAVEAREA_MAX; i++) slot_used[i] = false;
     lv_cal(0); lv_cal(1);                                     // two ranges calibrated: "the unit alone"
-    dt_sd_backup();                                           // an old backup, as Lukas has on his card
+    dt_sd_backup();                                           // an old backup, as on a card in use
     for (int i = 0; i < 6; i++) old_h[i] = 0;
     for (int i = 0; i < SIM_FILES; i++) if (sim_sd[i].name[0]) { old_n++; uint32_t h = 2166136261u; for (size_t k = 0; k < sim_sd[i].size; k++) h = (h ^ sim_sd[i].data[k]) * 16777619u; old_h[i % 6] ^= h; }
     expect("the old backup is two SLOTn.CAL files", old_n == 2 && sim_sd_find("DIPSTICK/SLOT0.CAL") >= 0 && sim_sd_find("DIPSTICK/SLOT1.CAL") >= 0);
